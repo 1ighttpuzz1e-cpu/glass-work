@@ -5,13 +5,17 @@
   let W = 0, H = 0, DPR = 1;
   let shards = [];
   let pane = { x: 0, y: 0, w: 0, h: 0 };
-  let cracks = null;
+  let cracks = [];
   let shake = 0;
-  let mode = 'intact'; // intact | broken | air
+  let mode = 'intact'; // intact | cracked | air
   let airElapsed = 0;
   let resetTimer = 0;
 
+  const TWO_PI = Math.PI * 2;
   const rand = (a, b) => a + Math.random() * (b - a);
+  const triArea = (t) =>
+    Math.abs((t[1].x - t[0].x) * (t[2].y - t[0].y) -
+             (t[2].x - t[0].x) * (t[1].y - t[0].y)) / 2;
 
   /* ---------- 초기화 ---------- */
 
@@ -33,49 +37,101 @@
     pane = { x: (W - w) / 2, y: (H - h) / 2 - 16, w, h };
     buildShards();
     mode = 'intact';
-    cracks = null;
+    cracks = [];
     shake = 0;
     airElapsed = 0;
     resetTimer = 0;
   }
 
+  /* ---------- 파편 생성 (재귀 분할로 크기를 불규칙하게) ---------- */
+
   function buildShards() {
-    const cols = 14, rows = 9;
     const { x, y, w, h } = pane;
+    const cols = 4, rows = 3;
     const grid = [];
 
+    // 시작 격자: 테두리는 고정, 내부 정점만 살짝 흔든다
     for (let r = 0; r <= rows; r++) {
       const row = [];
       for (let c = 0; c <= cols; c++) {
         const edge = c === 0 || c === cols || r === 0 || r === rows;
-        const jx = edge ? 0 : rand(-0.34, 0.34) * (w / cols);
-        const jy = edge ? 0 : rand(-0.34, 0.34) * (h / rows);
+        const jx = edge ? 0 : rand(-0.2, 0.2) * (w / cols);
+        const jy = edge ? 0 : rand(-0.2, 0.2) * (h / rows);
         row.push({ x: x + (c / cols) * w + jx, y: y + (r / rows) * h + jy });
       }
       grid.push(row);
     }
 
-    shards = [];
+    const target = (w * h) / 150; // 평균 파편 면적
+    const minArea = target * 0.12;
+    const stack = [];
+
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const a = grid[r][c];
         const b = grid[r][c + 1];
         const d = grid[r + 1][c];
         const e = grid[r + 1][c + 1];
-        shards.push(makeShard(a, b, e));
-        shards.push(makeShard(a, e, d));
+        stack.push({ pts: [a, b, e], depth: 0 });
+        stack.push({ pts: [a, e, d], depth: 0 });
       }
+    }
+
+    // 큰 삼각형은 반드시, 작은 삼각형은 확률적으로 한 번 더 쪼갠다
+    let guard = 0;
+    while (stack.length && guard < 4000) {
+      guard++;
+      const { pts, depth } = stack.pop();
+      const area = triArea(pts);
+
+      let split = false;
+      if (depth < 7 && area > minArea) {
+        if (area > target * 2.2) split = true;
+        else split = Math.random() < (area / (target * 3)) * rand(0.4, 1.6);
+      }
+
+      if (!split) {
+        addShard(pts[0], pts[1], pts[2]);
+        continue;
+      }
+
+      const [t1, t2] = splitTriangle(pts);
+      stack.push({ pts: t1, depth: depth + 1 });
+      stack.push({ pts: t2, depth: depth + 1 });
     }
   }
 
-  function makeShard(a, b, c) {
+  function splitTriangle(t) {
+    const edges = [[0, 1, 2], [1, 2, 0], [2, 0, 1]];
+    const lens = edges.map(([i, j]) => Math.hypot(t[j].x - t[i].x, t[j].y - t[i].y));
+
+    // 대부분 가장 긴 변을 쪼개고, 가끔 다른 변을 골라 모양을 흐트러뜨린다
+    const ei = Math.random() < 0.7
+      ? lens.indexOf(Math.max(...lens))
+      : Math.floor(Math.random() * 3);
+    const [i, j, k] = edges[ei];
+
+    const mx = (t[i].x + t[j].x) / 2;
+    const my = (t[i].y + t[j].y) / 2;
+    const f = rand(-0.24, 0.24);
+    const m = {
+      x: mx + (t[j].x - t[i].x) * f,
+      y: my + (t[j].y - t[i].y) * f
+    };
+
+    return [
+      [t[i], m, t[k]],
+      [m, t[j], t[k]]
+    ];
+  }
+
+  function addShard(a, b, c) {
     const cx = (a.x + b.x + c.x) / 3;
     const cy = (a.y + b.y + c.y) / 3;
     const local = [a, b, c].map(p => ({ x: p.x - cx, y: p.y - cy }));
-    const area = Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2;
 
-    return {
-      cx, cy, local, area,
+    shards.push({
+      cx, cy, local,
       x: cx, y: cy,
       vx: 0, vy: 0,
       rot: 0, vr: 0,
@@ -83,34 +139,64 @@
       state: 'fixed',
       life: 0,
       seed: Math.random()
-    };
+    });
   }
 
   /* ---------- 인터랙션 ---------- */
 
-  function shatter(mx, my) {
-    mode = 'broken';
-    shake = 16;
-    cracks = { x: mx, y: my, life: 1, ...createCracks(mx, my) };
+  function addCrack(x, y) {
+    mode = 'cracked';
+    shake = Math.max(shake, 14);
+    cracks.push(createCracks(x, y));
+    if (cracks.length > 12) cracks.shift();
+  }
 
-    const reach = Math.max(pane.w, pane.h) * 0.85;
+  function createCracks(x, y) {
+    const rayCount = Math.floor(rand(9, 14));
+    const maxLen = Math.max(pane.w, pane.h) * rand(0.55, 0.95);
+    const rays = [];
 
-    for (const s of shards) {
-      if (s.state !== 'fixed') continue;
+    for (let i = 0; i < rayCount; i++) {
+      const baseAngle = (i / rayCount) * TWO_PI + rand(-0.14, 0.14);
+      const len = maxLen * rand(0.45, 1.05);
+      const steps = 9;
+      const pts = [{ x, y }];
+      let px = x, py = y;
 
-      const dx = s.cx - mx;
-      const dy = s.cy - my;
-      const d = Math.hypot(dx, dy) || 1;
-      const f = Math.max(0, 1 - d / reach);
-      const nx = dx / d;
-      const ny = dy / d;
-
-      s.state = 'broken';
-      s.vx = nx * (60 + 620 * f * f) + rand(-55, 55);
-      s.vy = ny * (60 + 380 * f * f) - 160 * f + rand(-40, 40);
-      s.vr = rand(-9, 9) * (0.3 + f);
-      s.alpha = 1;
+      for (let st = 1; st <= steps; st++) {
+        const t = st / steps;
+        const a = baseAngle + rand(-0.17, 0.17) * (1 - t * 0.5);
+        const seg = (len / steps) * rand(0.82, 1.18);
+        px += Math.cos(a) * seg;
+        py += Math.sin(a) * seg;
+        pts.push({ x: px, y: py });
+      }
+      rays.push(pts);
     }
+
+    // 균열끼리 이어지는 그물 모양 링
+    const rings = [];
+    for (const t of [0.3, 0.55, 0.8]) {
+      const ring = [];
+      for (const ray of rays) {
+        const p = pointAlong(ray, t);
+        ring.push({ x: p.x + rand(-2.5, 2.5), y: p.y + rand(-2.5, 2.5) });
+      }
+      rings.push(ring);
+    }
+
+    return { x, y, rays, rings, age: 0 };
+  }
+
+  function pointAlong(pts, t) {
+    const total = pts.length - 1;
+    const pos = t * total;
+    const i = Math.min(total - 1, Math.floor(pos));
+    const f = pos - i;
+    return {
+      x: pts[i].x + (pts[i + 1].x - pts[i].x) * f,
+      y: pts[i].y + (pts[i + 1].y - pts[i].y) * f
+    };
   }
 
   function disperse() {
@@ -119,11 +205,8 @@
     const cx = pane.x + pane.w / 2;
     const cy = pane.y + pane.h / 2;
 
-    if (mode === 'intact') {
-      cracks = { x: cx, y: cy, life: 1, ...createCracks(cx, cy) };
-    }
-
     mode = 'air';
+    cracks = [];
     airElapsed = 0;
     shake = 20;
 
@@ -141,88 +224,28 @@
     }
   }
 
-  function createCracks(x, y) {
-    const rays = [];
-    const count = 11;
-
-    for (let i = 0; i < count; i++) {
-      const angle = (i / count) * Math.PI * 2 + rand(-0.12, 0.12);
-      const len = rand(0.45, 1.15) * Math.max(pane.w, pane.h);
-      const steps = 7;
-      const pts = [{ x, y }];
-      let px = x, py = y;
-
-      for (let st = 1; st <= steps; st++) {
-        const t = st / steps;
-        const a = angle + rand(-0.18, 0.18) * (1 - t * 0.4);
-        const seg = (len / steps) * rand(0.85, 1.15);
-        px += Math.cos(a) * seg;
-        py += Math.sin(a) * seg;
-        pts.push({ x: px, y: py });
-      }
-      rays.push(pts);
-    }
-
-    const rings = [];
-    for (let k = 0; k < 2; k++) {
-      const base = 28 + k * 42;
-      const segs = 22;
-      const pts = [];
-      for (let i = 0; i <= segs; i++) {
-        const a = (i / segs) * Math.PI * 2;
-        const r = base + rand(-7, 7);
-        pts.push({ x: x + Math.cos(a) * r, y: y + Math.sin(a) * r });
-      }
-      rings.push(pts);
-    }
-
-    return { rays, rings };
-  }
-
   /* ---------- 업데이트 ---------- */
 
   function update(dt) {
     if (shake > 0) shake = Math.max(0, shake - dt * 46);
 
-    if (cracks) {
-      cracks.life -= dt * 1.5;
-      if (cracks.life <= 0) cracks = null;
-    }
+    for (const c of cracks) c.age += dt;
 
     const floor = H - 24;
 
     for (const s of shards) {
-      if (s.state === 'broken') {
-        s.vy += 1500 * dt;
-        s.x += s.vx * dt;
-        s.y += s.vy * dt;
-        s.rot += s.vr * dt;
+      if (s.state !== 'air') continue;
 
-        s.vx *= Math.pow(0.995, dt * 60);
-        s.vr *= Math.pow(0.998, dt * 60);
+      s.life += dt;
+      s.vy += 320 * dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.rot += s.vr * dt;
 
-        if (s.y > floor) {
-          s.y = floor;
-          s.vy *= -0.28;
-          s.vx *= 0.7;
-          s.vr *= 0.55;
-          if (Math.abs(s.vy) < 60) {
-            s.vy = 0;
-            s.vr = 0;
-          }
-        }
-      } else if (s.state === 'air') {
-        s.life += dt;
-        s.vy += 320 * dt;
-        s.x += s.vx * dt;
-        s.y += s.vy * dt;
-        s.rot += s.vr * dt;
+      s.vx *= Math.pow(0.985, dt * 60);
+      s.vr *= Math.pow(0.995, dt * 60);
 
-        s.vx *= Math.pow(0.985, dt * 60);
-        s.vr *= Math.pow(0.995, dt * 60);
-
-        if (s.life > 1.1) s.alpha = Math.max(0, s.alpha - dt * 0.45);
-      }
+      if (s.life > 1.1) s.alpha = Math.max(0, s.alpha - dt * 0.45);
     }
 
     if (mode === 'air') {
@@ -252,15 +275,15 @@
       ctx.translate(rand(-shake, shake) * 0.5, rand(-shake, shake) * 0.5);
     }
 
-    if (mode === 'intact') drawPaneGlow();
+    if (mode !== 'air') drawPaneGlow();
     drawFixedShards();
 
     for (const s of shards) {
       if (s.state !== 'fixed') drawShard(s);
     }
 
-    if (mode === 'intact') drawPaneOverlay();
-    if (cracks) drawCracks();
+    if (mode !== 'air') drawPaneOverlay();
+    if (cracks.length) drawCracks();
 
     ctx.restore();
   }
@@ -362,37 +385,69 @@
   }
 
   function drawCracks() {
-    const a = Math.min(1, cracks.life);
+    const { x, y, w, h } = pane;
+
     ctx.save();
-    ctx.globalAlpha = a;
-    ctx.lineCap = 'round';
-    ctx.shadowColor = 'rgba(150, 210, 255, 0.9)';
-    ctx.shadowBlur = 10;
-
-    ctx.strokeStyle = 'rgba(225, 245, 255, 0.9)';
-    ctx.lineWidth = 1.1;
-    for (const ray of cracks.rays) {
-      ctx.beginPath();
-      ray.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-      ctx.stroke();
-    }
-
-    ctx.strokeStyle = 'rgba(200, 230, 255, 0.5)';
-    ctx.lineWidth = 0.9;
-    for (const ring of cracks.rings) {
-      ctx.beginPath();
-      ring.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-      ctx.stroke();
-    }
-
-    const r = (1 - a) * 160 + 10;
-    const flash = ctx.createRadialGradient(cracks.x, cracks.y, 0, cracks.x, cracks.y, r);
-    flash.addColorStop(0, `rgba(235, 248, 255, ${0.5 * a})`);
-    flash.addColorStop(1, 'rgba(180, 220, 255, 0)');
-    ctx.fillStyle = flash;
     ctx.beginPath();
-    ctx.arc(cracks.x, cracks.y, r, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+
+    for (const c of cracks) {
+      const grow = Math.min(1, c.age * 6);
+      const flashA = Math.max(0, 1 - c.age * 2.2);
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = 'rgba(170, 215, 255, 0.85)';
+      ctx.shadowBlur = 8;
+
+      const at = (p) => ({
+        x: c.x + (p.x - c.x) * grow,
+        y: c.y + (p.y - c.y) * grow
+      });
+
+      // 방사형 균열
+      ctx.strokeStyle = `rgba(232, 246, 255, ${0.85 * grow})`;
+      ctx.lineWidth = 1.15;
+      for (const ray of c.rays) {
+        ctx.beginPath();
+        ray.forEach((p, i) => {
+          const q = at(p);
+          if (i) ctx.lineTo(q.x, q.y);
+          else ctx.moveTo(q.x, q.y);
+        });
+        ctx.stroke();
+      }
+
+      // 균열을 잇는 그물 링
+      ctx.strokeStyle = `rgba(205, 233, 255, ${0.42 * grow})`;
+      ctx.lineWidth = 0.85;
+      for (const ring of c.rings) {
+        ctx.beginPath();
+        ring.forEach((p, i) => {
+          const q = at(p);
+          if (i) ctx.lineTo(q.x, q.y);
+          else ctx.moveTo(q.x, q.y);
+        });
+        ctx.closePath();
+        ctx.stroke();
+      }
+
+      // 충격점 플래시 (짧게 사라짐)
+      if (flashA > 0.01) {
+        const r = (1 - flashA) * 150 + 12;
+        const flash = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, r);
+        flash.addColorStop(0, `rgba(235, 248, 255, ${0.5 * flashA})`);
+        flash.addColorStop(1, 'rgba(180, 220, 255, 0)');
+        ctx.fillStyle = flash;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, r, 0, TWO_PI);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
 
     ctx.restore();
   }
@@ -404,13 +459,14 @@
   window.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
 
-    if (mode === 'intact') {
-      shatter(e.clientX, e.clientY);
-    } else {
-      buildShards();
-      mode = 'intact';
-      shatter(e.clientX, e.clientY);
-    }
+    if (mode === 'air') buildPane();
+
+    const { x, y, w, h } = pane;
+    const inside = e.clientX >= x && e.clientX <= x + w &&
+                   e.clientY >= y && e.clientY <= y + h;
+    if (!inside) return;
+
+    addCrack(e.clientX, e.clientY);
   });
 
   window.addEventListener('keydown', (e) => {
