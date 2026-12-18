@@ -7,6 +7,7 @@
   let pane = { x: 0, y: 0, w: 0, h: 0 };
   let crackLines = [];
   let flashes = [];
+  let confetti = [];
   let shake = 0;
   let mode = 'intact'; // intact | cracked | air
   let airElapsed = 0;
@@ -187,6 +188,7 @@
     mode = 'intact';
     crackLines = [];
     flashes = [];
+    confetti = [];
     shake = 0;
     airElapsed = 0;
     resetTimer = 0;
@@ -453,6 +455,104 @@
 
     // 중심의 척력점(repeller)이 모든 파편을 사방으로 밀어낸다
     repeller.trigger(cx, cy, shards);
+
+    // 유리와 함께 흩날리는 컨페티
+    spawnConfetti(cx, cy);
+  }
+
+  /* ---------- 컨페티 ---------- */
+
+  const CONFETTI_COLORS = GLASS_PALETTE.concat([
+    [255, 255, 255],
+    [255, 126, 198],
+    [255, 236, 170]
+  ]);
+
+  function spawnConfetti(cx, cy) {
+    const count = 160;
+    const { x: px, y: py, w: pw, h: ph } = pane;
+
+    for (let i = 0; i < count; i++) {
+      const x = px + Math.random() * pw;
+      const y = py + Math.random() * ph;
+      const dx = x - cx;
+      const dy = y - cy;
+      const d = Math.hypot(dx, dy);
+      const base = d > 12 ? Math.atan2(dy, dx) : rand(0, TWO_PI);
+      const ang = base + rand(-0.75, 0.75);
+      const speed = rand(280, 980) * (0.75 + Math.random() * 0.5);
+      const color = CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)];
+      const round = Math.random() < 0.25;
+
+      confetti.push({
+        x, y,
+        vx: Math.cos(ang) * speed + rand(-110, 110),
+        vy: Math.sin(ang) * speed + rand(-110, 110),
+        w: rand(5, 11),
+        h: round ? rand(3, 5.5) : rand(2.5, 5),
+        rot: rand(0, TWO_PI),
+        vr: rand(-14, 14),
+        color,
+        shape: round ? 'circle' : 'rect',
+        age: 0,
+        life: rand(1.5, 2.4),
+        phase: rand(0, TWO_PI),
+        flutter: rand(4, 8),
+        sway: rand(40, 130)
+      });
+    }
+  }
+
+  function updateConfetti(dt) {
+    for (let i = confetti.length - 1; i >= 0; i--) {
+      const c = confetti[i];
+      c.age += dt;
+      if (c.age >= c.life) {
+        confetti.splice(i, 1);
+        continue;
+      }
+
+      c.vy += 320 * dt;
+      c.vx *= Math.pow(0.972, dt * 60);
+      c.vy *= Math.pow(0.988, dt * 60);
+
+      // 나풀거리는 좌우 흔들림 + 뒤집히는 회전
+      const fl = Math.sin(c.age * c.flutter + c.phase);
+      c.x += (c.vx + fl * c.sway) * dt;
+      c.y += c.vy * dt;
+      c.rot += c.vr * dt + Math.cos(c.age * c.flutter + c.phase) * dt * 3;
+    }
+  }
+
+  function drawConfetti() {
+    for (const c of confetti) {
+      const fade = Math.min(1, (c.life - c.age) / 0.5);
+      if (fade <= 0.01) continue;
+
+      const tw = 0.25 + 0.75 * Math.abs(Math.cos(c.age * c.flutter + c.phase));
+      const [r, g, b] = c.color;
+
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.rot);
+      ctx.globalAlpha = fade * 0.92;
+
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.88)`;
+      ctx.strokeStyle = `rgba(${Math.min(255, r + 70)}, ${Math.min(255, g + 70)}, ${Math.min(255, b + 70)}, 0.9)`;
+      ctx.lineWidth = 0.7;
+
+      ctx.beginPath();
+      if (c.shape === 'circle') {
+        ctx.ellipse(0, 0, Math.max(0.6, c.h * tw), c.h, 0, 0, TWO_PI);
+      } else {
+        const w = Math.max(0.8, c.w * tw);
+        ctx.rect(-w / 2, -c.h / 2, w, c.h);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
   }
 
   /* ---------- 엔터: 흩어진 파편을 제자리로 모아 다시 한 장의 유리판으로 ---------- */
@@ -490,6 +590,8 @@
       repeller.power = Math.max(0, repeller.power - dt * 1.2);
       if (repeller.power <= 0) repeller.active = false;
     }
+
+    updateConfetti(dt);
 
     for (const s of shards) {
       if (s.state === 'air') {
@@ -559,6 +661,8 @@
       drawPaneOverlay();
       if (crackLines.length || flashes.length) drawCracks();
     }
+
+    if (confetti.length) drawConfetti();
 
     ctx.restore();
   }
