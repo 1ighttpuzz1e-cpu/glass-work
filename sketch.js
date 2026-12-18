@@ -9,6 +9,8 @@
   let flashes = [];
   let confetti = [];
   let fireflies = [];
+  let gather = null; // 0키: 흩뿌려진 반딧불이를 하나로 모으는 수렴점
+  let fireworks = []; // 수렴 후 터지는 불꽃놀이
   let shake = 0;
   let stained = false; // false: 빈 유리, true: 스테인드글라스
   let mode = 'intact'; // intact | cracked | air
@@ -218,6 +220,8 @@
     airElapsed = 0;
     resetTimer = 0;
     fireflies = [];
+    gather = null;
+    fireworks = [];
     repeller.active = false;
     repeller.power = 0;
     repeller.soft = false;
@@ -473,6 +477,8 @@
     shake = 20;
 
     fireflies = [];
+    gather = null;
+    fireworks = [];
     for (const s of shards) {
       s.state = 'air';
       s.life = 0;
@@ -636,6 +642,30 @@
     for (let i = fireflies.length - 1; i >= 0; i--) {
       const f = fireflies[i];
       f.age += dt;
+
+      // 0키로 하나로 모으는 중: 흩뿌려진 상태에서만 진입하며, 수렴점으로 나선형으로 빨려든다
+      if (gather) {
+        const dx = gather.x - f.x;
+        const dy = gather.y - f.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const pull = Math.min(1900, d * 8.5);
+        const swirl = 200 * Math.min(1, d / 150);
+        f.vx += ((dx / d) * pull + (-dy / d) * swirl) * dt;
+        f.vy += ((dy / d) * pull + (dx / d) * swirl) * dt;
+        const gdamp = Math.pow(0.915, dt * 60);
+        f.vx *= gdamp;
+        f.vy *= gdamp;
+        f.x += f.vx * dt;
+        f.y += f.vy * dt;
+
+        if (d < 9) {
+          gather.absorbed++;
+          gather.colors.push(f.color);
+          fireflies.splice(i, 1);
+        }
+        continue;
+      }
+
       if (f.age >= f.life) {
         fireflies.splice(i, 1);
         continue;
@@ -673,11 +703,36 @@
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
+    // 수렴점: 반딧불이가 모여들수록 중심의 빛이 뭉치며 밝아진다
+    if (gather) {
+      const charge = Math.min(1, gather.absorbed / 28);
+      const pulse = 0.72 + 0.28 * Math.sin(gather.t * 15);
+      const R = 30 + 78 * charge + 12 * pulse;
+
+      let cr = 255, cg = 224, cb = 150;
+      if (gather.colors.length) {
+        let sr = 0, sg = 0, sb = 0;
+        for (const c of gather.colors) { sr += c[0]; sg += c[1]; sb += c[2]; }
+        const n = gather.colors.length;
+        cr = Math.min(255, Math.round(sr / n)); cg = Math.min(255, Math.round(sg / n)); cb = Math.min(255, Math.round(sb / n));
+      }
+
+      const gg = ctx.createRadialGradient(gather.x, gather.y, 0, gather.x, gather.y, R);
+      gg.addColorStop(0, `rgba(255, 252, 238, ${(0.75 * pulse).toFixed(3)})`);
+      gg.addColorStop(0.22, `rgba(${cr}, ${cg}, ${cb}, ${(0.5 * pulse).toFixed(3)})`);
+      gg.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${(0.16 * pulse).toFixed(3)})`);
+      gg.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+      ctx.fillStyle = gg;
+      ctx.beginPath();
+      ctx.arc(gather.x, gather.y, R, 0, TWO_PI);
+      ctx.fill();
+    }
+
     for (const f of fireflies) {
       const form = Math.min(1, f.age / f.formDur);
       const fe = smoothstep(form); // 0: 물감 번짐, 1: 응축된 빛
       const t = f.age / f.life;
-      const outEnv = t < 0.68 ? 1 : Math.max(0, 1 - (t - 0.68) / 0.32);
+      const outEnv = gather ? 1 : (t < 0.68 ? 1 : Math.max(0, 1 - (t - 0.68) / 0.32));
       const twinkle = 0.55 + 0.45 * Math.sin(f.age * f.flicker + f.seed);
       if (outEnv <= 0.01) continue;
 
@@ -686,7 +741,7 @@
       const tx = f.vx / sp, ty = f.vy / sp;
 
       // 꼬리: 완전히 날아오른 뒤부터 남는 잔광
-      const tailAmt = Math.max(0, Math.min(1, (f.age - f.formDur * 0.65) / 0.45));
+      const tailAmt = gather ? 1 : Math.max(0, Math.min(1, (f.age - f.formDur * 0.65) / 0.45));
       if (tailAmt > 0.01) {
         for (let k = 4; k >= 1; k--) {
           const d = k * (5 + sp * 0.055) * tailAmt;
@@ -724,6 +779,228 @@
     ctx.restore();
   }
 
+  /* ---------- 0키: 반딧불이를 하나로 모아 불꽃놀이로 터뜨린다 ---------- */
+
+  function startGather() {
+    // 흩뿌려져 있는 상태(air)에서만, 그리고 스테인드글라스 반딧불이가 있을 때만
+    if (mode !== 'air' || !stained || gather) return;
+
+    const pending = shards.some(s =>
+      s.state === 'air' && s.emitFirefly && !s.fireflyBorn && s.alpha > 0.01
+    );
+    if (!fireflies.length && !pending) return;
+
+    gather = {
+      x: pane.x + pane.w / 2,
+      y: pane.y + pane.h * 0.48,
+      t: 0,
+      absorbed: 0,
+      colors: []
+    };
+    shake = Math.max(shake, 6);
+  }
+
+  function updateGather(dt) {
+    if (!gather) return;
+    gather.t += dt;
+
+    const pending = shards.some(s =>
+      s.state === 'air' && s.emitFirefly && !s.fireflyBorn && s.alpha > 0.01
+    );
+
+    if (gather.absorbed === 0 && fireflies.length === 0 && !pending) {
+      gather = null; // 모을 반딧불이가 없으면 해제
+      return;
+    }
+
+    const allHere = gather.absorbed > 0 && fireflies.length === 0 && !pending;
+    if (allHere || gather.t > 5) {
+      if (gather.absorbed > 0) burstFirework(gather);
+      gather = null;
+    }
+  }
+
+  function burstFirework(g) {
+    const srcColors = g.colors.length ? g.colors : [[255, 214, 120]];
+    const count = 156;
+    const particles = [];
+    const reach = Math.max(220, Math.min(W, H) * 0.32);
+
+    for (let i = 0; i < count; i++) {
+      const c = srcColors[Math.floor(Math.random() * srcColors.length)];
+      const whiten = Math.random() < 0.3 ? rand(0.45, 0.8) : rand(0, 0.18);
+      const r = Math.min(255, Math.round(c[0] + (255 - c[0]) * whiten));
+      const gg = Math.min(255, Math.round(c[1] + (250 - c[1]) * whiten));
+      const b = Math.min(255, Math.round(c[2] + (232 - c[2]) * whiten));
+
+      const ang = rand(0, TWO_PI);
+      const tier = Math.random();
+      let speed, size, life, drag, grav, twinkle, streak;
+
+      if (tier < 0.56) {
+        // 멀리 뻗는 주 불꽃: 빠르고 길게 날아가며 서서히 꺾여 내려온다
+        speed = rand(0.68, 1.48) * reach;
+        size = rand(1.1, 2.4);
+        life = rand(1.05, 1.85);
+        drag = 0.977;
+        grav = 74;
+        twinkle = Math.random() < 0.35 ? rand(18, 34) : 0;
+        streak = true;
+      } else if (tier < 0.86) {
+        // 안쪽으로 퍼지는 잔불: 느리고 오래 깜빡인다
+        speed = rand(0.22, 0.7) * reach;
+        size = rand(0.9, 2.0);
+        life = rand(1.35, 2.25);
+        drag = 0.981;
+        grav = 44;
+        twinkle = Math.random() < 0.55 ? rand(14, 28) : 0;
+        streak = false;
+      } else {
+        // 중심에서 천천히 흩어지는 큰 불씨
+        speed = rand(0.06, 0.32) * reach;
+        size = rand(1.9, 3.4);
+        life = rand(1.55, 2.3);
+        drag = 0.985;
+        grav = 28;
+        twinkle = rand(8, 16);
+        streak = false;
+      }
+
+      particles.push({
+        x: g.x, y: g.y,
+        vx: Math.cos(ang) * speed,
+        vy: Math.sin(ang) * speed - rand(0, 22),
+        color: [r, gg, b],
+        age: 0,
+        life,
+        size,
+        drag,
+        grav,
+        twinkle,
+        streak,
+        seed: rand(0, TWO_PI)
+      });
+    }
+
+    fireworks.push({
+      x: g.x, y: g.y,
+      age: 0,
+      life: 2.35,
+      flashR: reach * 1.5,
+      ringR: reach * 1.08,
+      ring2R: reach * 0.72,
+      colors: srcColors,
+      particles
+    });
+    shake = Math.max(shake, 15);
+  }
+
+  function updateFireworks(dt) {
+    for (let i = fireworks.length - 1; i >= 0; i--) {
+      const fw = fireworks[i];
+      fw.age += dt;
+      if (fw.age >= fw.life) {
+        fireworks.splice(i, 1);
+        continue;
+      }
+
+      for (const p of fw.particles) {
+        if (p.age >= p.life) continue;
+        p.age += dt;
+        const drag = Math.pow(p.drag, dt * 60);
+        p.vx *= drag;
+        p.vy *= drag;
+        p.vy += p.grav * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+    }
+  }
+
+  function drawFireworks() {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+
+    for (const fw of fireworks) {
+      const a = fw.age;
+
+      // 1) 터지는 순간의 섬광
+      if (a < 0.45) {
+        const k = a / 0.45;
+        const R = fw.flashR * (0.3 + 0.7 * (1 - Math.pow(1 - k, 2)));
+        const fa = Math.pow(1 - k, 2.3);
+        const fg = ctx.createRadialGradient(fw.x, fw.y, 0, fw.x, fw.y, R);
+        fg.addColorStop(0, `rgba(255, 251, 236, ${(0.95 * fa).toFixed(3)})`);
+        fg.addColorStop(0.22, `rgba(255, 230, 160, ${(0.62 * fa).toFixed(3)})`);
+        fg.addColorStop(0.55, `rgba(255, 184, 96, ${(0.2 * fa).toFixed(3)})`);
+        fg.addColorStop(1, 'rgba(255, 170, 80, 0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(fw.x, fw.y, R, 0, TWO_PI);
+        ctx.fill();
+      }
+
+      // 2) 퍼져나가는 충격파 링 2겹
+      if (a < 0.8) {
+        const k = a / 0.8;
+        const r = 8 + fw.ringR * (1 - Math.pow(1 - k, 2.4));
+        const ra = Math.pow(1 - k, 1.7);
+        ctx.strokeStyle = `rgba(255, 238, 196, ${(0.6 * ra).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.6, 3.6 * (1 - k));
+        ctx.beginPath();
+        ctx.arc(fw.x, fw.y, r, 0, TWO_PI);
+        ctx.stroke();
+
+        const k2 = Math.min(1, a / 0.62);
+        const r2 = 6 + fw.ring2R * (1 - Math.pow(1 - k2, 2.2));
+        ctx.strokeStyle = `rgba(255, 214, 150, ${(0.34 * Math.pow(1 - k2, 1.8)).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.5, 2.2 * (1 - k2));
+        ctx.beginPath();
+        ctx.arc(fw.x, fw.y, r2, 0, TWO_PI);
+        ctx.stroke();
+      }
+
+      // 3) 불꽃 파티클: 궤적 + 깜빡이는 불씨
+      for (const p of fw.particles) {
+        if (p.age >= p.life) continue;
+        const t = p.age / p.life;
+        const env = Math.pow(1 - t, 1.3);
+        const tw = p.twinkle
+          ? 0.4 + 0.6 * Math.pow(Math.abs(Math.sin(p.age * p.twinkle + p.seed)), 1.4)
+          : 1;
+        const al = env * tw;
+        if (al <= 0.02) continue;
+
+        const [r, g, b] = p.color;
+        const sp = Math.hypot(p.vx, p.vy);
+
+        if (p.streak && sp > 12) {
+          const tl = Math.min(0.05, 26 / sp);
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(al * 0.82).toFixed(3)})`;
+          ctx.lineWidth = p.size * (0.55 + 0.45 * env);
+          ctx.beginPath();
+          ctx.moveTo(p.x - p.vx * tl, p.y - p.vy * tl);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        } else if (al > 0.08) {
+          // 가느다란 잔불 후광
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(al * 0.22).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * 2.1, 0, TWO_PI);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = `rgba(255, 250, 232, ${(al * 0.88).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (0.32 + 0.5 * env), 0, TWO_PI);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
   /* ---------- 엔터: 흩어진 파편을 제자리로 모아 다시 한 장의 유리판으로 ---------- */
 
   function startReassemble() {
@@ -733,6 +1010,8 @@
     resetTimer = 0;
     shake = 0;
     fireflies = [];
+    gather = null;
+    fireworks = [];
 
     const cx = pane.x + pane.w / 2;
     const cy = pane.y + pane.h / 2;
@@ -762,7 +1041,9 @@
     }
 
     updateConfetti(dt);
+    updateGather(dt);
     updateFireflies(dt);
+    updateFireworks(dt);
 
     for (const s of shards) {
       if (s.state === 'air') {
@@ -825,7 +1106,8 @@
 
     if (mode === 'air') {
       airElapsed += dt;
-      const alive = shards.some(s => s.alpha > 0.01) || fireflies.length > 0;
+      const alive = shards.some(s => s.alpha > 0.01) ||
+        fireflies.length > 0 || gather !== null || fireworks.length > 0;
       if (!alive && airElapsed > 1.2) {
         resetTimer += dt;
         if (resetTimer > 0.45) buildPane();
@@ -858,7 +1140,8 @@
       if (s.state !== 'fixed') drawShard(s);
     }
 
-    if (fireflies.length) drawFireflies();
+    if (fireflies.length || gather) drawFireflies();
+    if (fireworks.length) drawFireworks();
 
     if (paneVisible) {
       drawPaneOverlay();
@@ -1239,6 +1522,13 @@
       stained = true;
       recolorShards();
       shake = Math.max(shake, 5);
+      return;
+    }
+
+    if (e.code === 'Digit0' || e.code === 'Numpad0') {
+      e.preventDefault();
+      // 흩뿌려진 상태일 때만 반딧불이를 하나로 모은다
+      startGather();
       return;
     }
 
