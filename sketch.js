@@ -11,7 +11,8 @@
   let fireflies = [];
   let gather = null; // 0키: 흩뿌려진 반딧불이를 하나로 모으는 수렴점
   let gatherReady = false; // 0으로 수렴을 시작한 뒤 ↑ 불꽃놀이를 허용
-  let upQueued = false; // 수렴 중 ↑를 누르면 수렴 완료 후 다중 불꽃놀이 예약
+  let upQueued = false; // 수렴 중 ↑를 누르면 모양 완성 후 다중 불꽃놀이 예약
+  let lastShapeIndex = -1; // 0키 수렴 모양이 연속으로 겹치지 않게
   let finaleQueue = []; // ↑로 예약된 무작위 다중 불꽃들
   let fireworks = []; // 수렴 후 터지는 불꽃놀이
   let shake = 0;
@@ -682,13 +683,25 @@
       const f = fireflies[i];
       f.age += dt;
 
-      // 0키로 하나로 모으는 중: 흩뿌려진 상태에서만 진입하며, attractor의 나선형 인력으로 수렴점에 빨려든다
+      // 0키로 모양 만들기: 각 반딧불이가 랜덤 모양의 제자리(슬롯)로 attractor의 인력으로 빨려든다
       if (gather) {
-        const d = attractor.attractFirefly(f, gather.x, gather.y, dt);
-        if (d < 9) {
+        if (f.formed) {
+          // 모양이 완성된 뒤: 제자리에서 잔잔히 떠는 상태 유지
+          const bobX = Math.sin(f.age * 2.4 + f.seed) * 1.7;
+          const bobY = Math.cos(f.age * 2.0 + f.seed * 1.3) * 1.7;
+          f.x += (f.slotX + bobX - f.x) * Math.min(1, dt * 9);
+          f.y += (f.slotY + bobY - f.y) * Math.min(1, dt * 9);
+          f.vx = Math.cos(f.age * 2.4 + f.seed) * 4.1;
+          f.vy = -Math.sin(f.age * 2.0 + f.seed * 1.3) * 3.4;
+          continue;
+        }
+
+        if (f.slotX === undefined) assignGatherSlot(f);
+        const d = attractor.attractFirefly(f, f.slotX, f.slotY, dt);
+        if (d < 13) {
+          f.formed = true;
           gather.absorbed++;
           gather.colors.push(f.color);
-          fireflies.splice(i, 1);
         }
         continue;
       }
@@ -730,11 +743,12 @@
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
-    // 수렴점: 반딧불이가 모여들수록 중심의 빛이 뭉치며 밝아진다
-    if (gather) {
-      const charge = Math.min(1, gather.absorbed / 28);
+    // 모양이 만들어지는 동안에만: 수렴점의 빛이 점점 옅어지며 사라진다 (완성된 모양을 가리지 않게)
+    if (gather && gather.phase === 'forming') {
+      const progress = Math.min(1, gather.absorbed / Math.max(1, gather.points.length));
       const pulse = 0.72 + 0.28 * Math.sin(gather.t * 15);
-      const R = 30 + 78 * charge + 12 * pulse;
+      const vis = pulse * (1 - progress * 0.82);
+      const R = 24 + 48 * (1 - progress) + 8 * pulse;
 
       let cr = 255, cg = 224, cb = 150;
       if (gather.colors.length) {
@@ -745,9 +759,9 @@
       }
 
       const gg = ctx.createRadialGradient(gather.x, gather.y, 0, gather.x, gather.y, R);
-      gg.addColorStop(0, `rgba(255, 252, 238, ${(0.75 * pulse).toFixed(3)})`);
-      gg.addColorStop(0.22, `rgba(${cr}, ${cg}, ${cb}, ${(0.5 * pulse).toFixed(3)})`);
-      gg.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${(0.16 * pulse).toFixed(3)})`);
+      gg.addColorStop(0, `rgba(255, 252, 238, ${(0.62 * vis).toFixed(3)})`);
+      gg.addColorStop(0.22, `rgba(${cr}, ${cg}, ${cb}, ${(0.42 * vis).toFixed(3)})`);
+      gg.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${(0.13 * vis).toFixed(3)})`);
       gg.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
       ctx.fillStyle = gg;
       ctx.beginPath();
@@ -768,7 +782,9 @@
       const tx = f.vx / sp, ty = f.vy / sp;
 
       // 꼬리: 완전히 날아오른 뒤부터 남는 잔광
-      const tailAmt = gather ? 1 : Math.max(0, Math.min(1, (f.age - f.formDur * 0.65) / 0.45));
+      const tailAmt = gather
+        ? (gather.phase === 'formed' ? 0.5 : 1)
+        : Math.max(0, Math.min(1, (f.age - f.formDur * 0.65) / 0.45));
       if (tailAmt > 0.01) {
         for (let k = 4; k >= 1; k--) {
           const d = k * (5 + sp * 0.055) * tailAmt;
@@ -806,55 +822,98 @@
     ctx.restore();
   }
 
-  /* ---------- 0키: 반딧불이를 하나로 모아 불꽃놀이로 터뜨린다 ---------- */
+  /* ---------- 0키: 반딧불이를 랜덤 모양으로 모아 불꽃놀이로 터뜨린다 ---------- */
 
   function startGather() {
     // 흩뿌려져 있는 상태(air)에서만, 그리고 스테인드글라스 반딧불이가 있을 때만
     if (mode !== 'air' || !stained || gather) return;
 
-    const pending = shards.some(s =>
-      s.state === 'air' && s.emitFirefly && !s.fireflyBorn && s.alpha > 0.01
-    );
+    let pending = 0;
+    for (const s of shards) {
+      if (s.state === 'air' && s.emitFirefly && !s.fireflyBorn && s.alpha > 0.01) pending++;
+    }
     if (!fireflies.length && !pending) return;
 
+    const cx = pane.x + pane.w / 2;
+    const cy = pane.y + pane.h * 0.47;
+    const expected = Math.max(1, fireflies.length + pending);
+    const shape = buildGatherShape(expected, cx, cy);
+
     gather = {
-      x: pane.x + pane.w / 2,
-      y: pane.y + pane.h * 0.48,
+      x: cx,
+      y: cy,
       t: 0,
+      hold: 0, // 모양이 완성된 뒤 머무는 시간
+      phase: 'forming', // forming → formed(모양 유지) → 터짐
       absorbed: 0,
-      colors: []
+      colors: [],
+      nextSlot: 0,
+      shape: shape.name,
+      points: shape.points
     };
     gatherReady = true; // 이제 ↑로 무작위 다중 불꽃놀이를 터뜨릴 수 있다
     upQueued = false;
     shake = Math.max(shake, 6);
   }
 
+  function assignGatherSlot(f) {
+    if (!gather || !gather.points.length) return;
+    const p = gather.points[gather.nextSlot % gather.points.length];
+    gather.nextSlot++;
+    f.slotX = p.x;
+    f.slotY = p.y;
+  }
+
+  function burstGather(withFinale) {
+    if (!gather) return;
+    const g = gather;
+    const colors = fireflies.length
+      ? fireflies.map(f => f.color)
+      : g.colors.slice();
+    gather = null;
+    fireflies = [];
+    burstFirework({ x: g.x, y: g.y, colors }, { colors });
+    if (withFinale) launchFinale();
+  }
+
   function updateGather(dt) {
     if (!gather) return;
     gather.t += dt;
 
-    const pending = shards.some(s =>
-      s.state === 'air' && s.emitFirefly && !s.fireflyBorn && s.alpha > 0.01
-    );
+    let pending = 0;
+    for (const s of shards) {
+      if (s.state === 'air' && s.emitFirefly && !s.fireflyBorn && s.alpha > 0.01) pending++;
+    }
 
-    if (gather.absorbed === 0 && fireflies.length === 0 && !pending) {
-      gather = null; // 모을 반딧불이가 없으면 해제
-      upQueued = false;
+    if (gather.phase === 'forming') {
+      if (gather.absorbed === 0 && fireflies.length === 0 && !pending) {
+        gather = null; // 모을 반딧불이가 없으면 해제
+        upQueued = false;
+        return;
+      }
+
+      const allFormed = fireflies.length > 0 && pending === 0 &&
+        fireflies.every(f => f.formed);
+      if (allFormed || (gather.t > 6 && fireflies.length > 0)) {
+        gather.phase = 'formed';
+        gather.hold = 0;
+        if (upQueued) {
+          upQueued = false;
+          burstGather(true); // 수렴 중 예약된 ↑: 모양이 완성되자마자 중심 불꽃 + 다중 불꽃놀이
+        }
+      } else if (gather.t > 6) {
+        gather = null;
+        upQueued = false;
+      }
       return;
     }
 
-    const allHere = gather.absorbed > 0 && fireflies.length === 0 && !pending;
-    if (allHere || gather.t > 5) {
-      const g = gather;
-      gather = null;
-      if (g.absorbed > 0) {
-        burstFirework(g);
-        if (upQueued) {
-          upQueued = false;
-          launchFinale(); // 수렴 중 예약된 ↑: 중심 불꽃과 함께 무작위 다중 불꽃놀이
-        }
-      }
+    // formed: 완성된 모양을 잠시 감상한 뒤 중심 불꽃으로 터뜨린다
+    gather.hold += dt;
+    if (gather.hold > 2.6) {
+      const q = upQueued;
       upQueued = false;
+      burstGather(q);
     }
   }
 
@@ -974,13 +1033,248 @@
     return colors;
   }
 
+  /* ---------- 0키: 반딧불이가 만들어지는 랜덤 모양들 ---------- */
+
+  function pointInPoly(x, y, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1];
+      const xj = poly[j][0], yj = poly[j][1];
+      if ((yi > y) !== (yj > y) &&
+          x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function rotatePoints(pts, ang) {
+    const c = Math.cos(ang), s = Math.sin(ang);
+    for (const p of pts) {
+      const x = p.x * c - p.y * s;
+      const y = p.x * s + p.y * c;
+      p.x = x;
+      p.y = y;
+    }
+    return pts;
+  }
+
+  // 닫힌 다각형 둘레를 따라 n개를 균등 배치 (모양 윤곽선용)
+  function resampleOutline(poly, n, jitter = 0) {
+    const m = poly.length;
+    const segLen = new Array(m);
+    let total = 0;
+    for (let i = 0; i < m; i++) {
+      const a = poly[i], b = poly[(i + 1) % m];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      segLen[i] = l;
+      total += l;
+    }
+
+    const pts = [];
+    for (let k = 0; k < n; k++) {
+      let target = ((k + 0.5) / n) * total;
+      let i = 0;
+      while (i < m - 1 && target > segLen[i]) {
+        target -= segLen[i];
+        i++;
+      }
+      const a = poly[i], b = poly[(i + 1) % m];
+      const t = segLen[i] > 0 ? Math.min(1, target / segLen[i]) : 0;
+      const x = a[0] + (b[0] - a[0]) * t + (jitter ? rand(-jitter, jitter) : 0);
+      const y = a[1] + (b[1] - a[1]) * t + (jitter ? rand(-jitter, jitter) : 0);
+      pts.push({ x, y });
+    }
+    return pts;
+  }
+
+  // 다각형 내부를 균등하게 채우는 점들 (불꽃 실루엣용)
+  function fillPolygon(poly, n) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of poly) {
+      if (p[0] < minX) minX = p[0];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1];
+      if (p[1] > maxY) maxY = p[1];
+    }
+    const pts = [];
+    let guard = 0;
+    while (pts.length < n && guard < n * 500) {
+      guard++;
+      const x = rand(minX, maxX);
+      const y = rand(minY, maxY);
+      if (pointInPoly(x, y, poly)) pts.push({ x, y });
+    }
+    while (pts.length < n) pts.push({ x: 0, y: 0 });
+    return pts;
+  }
+
+  function shapeGalaxy(n) {
+    // 소용돌이 은하수: 2~3개의 나선팔 + 밝은 중심핵
+    const arms = 2 + Math.floor(Math.random() * 2);
+    const tilt = rand(-0.6, 0.6);
+    const squash = rand(0.5, 0.72);
+    const spin = Math.random() < 0.5 ? 1 : -1;
+    const coreN = Math.max(2, Math.round(n * 0.1));
+    const armN = n - coreN;
+    const perArm = new Array(arms).fill(0);
+    for (let i = 0; i < armN; i++) perArm[i % arms]++;
+
+    const pts = [];
+    for (let i = 0; i < coreN; i++) {
+      const a = rand(0, TWO_PI);
+      const r = Math.sqrt(Math.random()) * 0.16;
+      pts.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+    }
+    for (let a = 0; a < arms; a++) {
+      const cnt = perArm[a];
+      for (let k = 0; k < cnt; k++) {
+        const t = cnt > 1 ? k / (cnt - 1) : 0;
+        const rr = 0.1 + 0.92 * Math.pow(t, 0.85) + rand(-0.022, 0.022);
+        const ang = a * (TWO_PI / arms) + spin * t * Math.PI * 2.25 + rand(-0.07, 0.07);
+        pts.push({ x: Math.cos(ang) * rr * 1.06, y: Math.sin(ang) * rr * squash });
+      }
+    }
+    return rotatePoints(pts, tilt);
+  }
+
+  function shapeStar(n) {
+    // 다섯 꼭짓점 별 윤곽선
+    const spikes = 5;
+    const inner = rand(0.4, 0.46);
+    const rot = -Math.PI / 2 + rand(-0.25, 0.25);
+    const poly = [];
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? 1 : inner;
+      const a = rot + (i / (spikes * 2)) * TWO_PI;
+      poly.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+    return resampleOutline(poly, n, 0.022);
+  }
+
+  function shapeMoon(n) {
+    // 초승달: 큰 원 안이면서 오른쪽으로 치우친 작은 원 밖인 영역
+    const ix = rand(0.34, 0.42);
+    const iy = rand(-0.14, -0.03);
+    const ir = rand(0.78, 0.84);
+    const tilt = rand(-0.55, 0.55);
+    const pts = [];
+    let guard = 0;
+    while (pts.length < n && guard < n * 600) {
+      guard++;
+      const x = rand(-1, 1);
+      const y = rand(-1, 1);
+      if (x * x + y * y > 1) continue;
+      const dx = x - ix, dy = y - iy;
+      if (dx * dx + dy * dy < ir * ir) continue;
+      pts.push({ x, y });
+    }
+    while (pts.length < n) pts.push({ x: -0.6, y: 0 });
+    return rotatePoints(pts, tilt);
+  }
+
+  function shapeSmiley(n) {
+    // 웃는 얼굴: 얼굴 테두리 + 두 눈 + 웃는 입
+    const faceN = Math.round(n * 0.54);
+    const eyeN = Math.max(1, Math.round(n * 0.075));
+    const smileN = Math.max(2, n - faceN - eyeN * 2);
+    const pts = [];
+
+    for (let i = 0; i < faceN; i++) {
+      const a = (i / faceN) * TWO_PI + rand(-0.025, 0.025);
+      const r = 0.96 + rand(-0.018, 0.018);
+      pts.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+    }
+    for (const ex of [-0.34, 0.34]) {
+      for (let i = 0; i < eyeN; i++) {
+        const a = rand(0, TWO_PI);
+        const r = Math.sqrt(Math.random()) * 0.09;
+        pts.push({ x: ex + Math.cos(a) * r, y: -0.27 + Math.sin(a) * r });
+      }
+    }
+    for (let i = 0; i < smileN; i++) {
+      const t = smileN > 1 ? i / (smileN - 1) : 0.5;
+      const a = Math.PI * (0.16 + 0.68 * t);
+      pts.push({
+        x: Math.cos(a) * 0.62 + rand(-0.012, 0.012),
+        y: -0.03 + Math.sin(a) * 0.58 + rand(-0.012, 0.012)
+      });
+    }
+    return rotatePoints(pts, rand(-0.22, 0.22));
+  }
+
+  function shapeFlame(n) {
+    // 위로 뾰족한 불꽃 실루엣
+    const tip = rand(-0.14, 0.14);
+    const wave = rand(-0.05, 0.05);
+    const poly = [
+      [tip, -1.08],
+      [0.2 + tip * 0.5, -0.66],
+      [0.42 + wave, -0.4],
+      [0.58 + wave, -0.1],
+      [0.58, 0.24],
+      [0.47, 0.55],
+      [0.28, 0.81],
+      [0, 0.97],
+      [-0.28, 0.81],
+      [-0.47, 0.55],
+      [-0.58, 0.24],
+      [-0.58 - wave, -0.1],
+      [-0.42 - wave, -0.4],
+      [-0.2 + tip * 0.5, -0.66]
+    ];
+    return rotatePoints(fillPolygon(poly, n), rand(-0.2, 0.2));
+  }
+
+  function shapeHeart(n) {
+    // 하트 곡선 윤곽선
+    const dense = [];
+    for (let i = 0; i < 240; i++) {
+      const t = (i / 240) * TWO_PI;
+      const x = 16 * Math.pow(Math.sin(t), 3);
+      const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+      dense.push([x / 17, y / 17]);
+    }
+    return rotatePoints(resampleOutline(dense, n, 0.02), rand(-0.32, 0.32));
+  }
+
+  const SHAPES = [
+    { name: 'galaxy', build: shapeGalaxy },
+    { name: 'star', build: shapeStar },
+    { name: 'moon', build: shapeMoon },
+    { name: 'smiley', build: shapeSmiley },
+    { name: 'flame', build: shapeFlame },
+    { name: 'heart', build: shapeHeart }
+  ];
+
+  function buildGatherShape(n, cx, cy) {
+    let idx;
+    do {
+      idx = Math.floor(Math.random() * SHAPES.length);
+    } while (SHAPES.length > 1 && idx === lastShapeIndex);
+    lastShapeIndex = idx;
+
+    const R = Math.max(92, Math.min(W, H) * 0.205);
+    const pts = SHAPES[idx].build(n);
+    for (const p of pts) {
+      p.x = cx + p.x * R;
+      p.y = cy + p.y * R;
+    }
+    return { name: SHAPES[idx].name, points: pts };
+  }
+
   function queueFinale() {
     // 0으로 반딧불이를 모은 상태에서만 ↑가 동작한다
     if (mode !== 'air' || !stained || !gatherReady) return;
 
     gatherReady = false;
     if (gather) {
-      // 아직 수렴 중이면 수렴이 끝난 뒤 중심 불꽃과 함께 터지도록 예약
+      if (gather.phase === 'formed') {
+        // 모양이 완성된 상태에서 ↑: 모양을 중심으로 불꽃이 터지며 다중 불꽃놀이 시작
+        burstGather(true);
+        return;
+      }
+      // 아직 모으는 중이면 모양이 완성되는 즉시 터지도록 예약
       upQueued = true;
       shake = Math.max(shake, 5);
       return;
