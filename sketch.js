@@ -9,6 +9,7 @@
   let flashes = [];
   let confetti = [];
   let shake = 0;
+  let stained = false; // false: 빈 유리, true: 스테인드글라스
   let mode = 'intact'; // intact | cracked | air
   let airElapsed = 0;
   let resetTimer = 0;
@@ -160,6 +161,16 @@
     ];
   }
 
+  function glassColorFor(x, y) {
+    const base = pickGlassColor(x, y);
+    const bright = 0.82 + Math.random() * 0.3;
+    return base.map(v => Math.min(255, Math.round(v * bright)));
+  }
+
+  function recolorShards() {
+    for (const s of shards) s.color = glassColorFor(s.cx, s.cy);
+  }
+
   function centroidOf(poly) {
     let x = 0, y = 0;
     for (const p of poly) { x += p.x; y += p.y; }
@@ -284,9 +295,7 @@
     }
 
     // 파편마다 스테인드글라스 색을 입힌다 (밝기도 조금씩 다르게)
-    const base = pickGlassColor(c.x, c.y);
-    const bright = 0.82 + Math.random() * 0.3;
-    const color = base.map(v => Math.min(255, Math.round(v * bright)));
+    const color = glassColorFor(c.x, c.y);
 
     return {
       poly, cx: c.x, cy: c.y, local,
@@ -669,14 +678,45 @@
 
   function drawPaneGlow() {
     ctx.save();
-    ctx.shadowColor = 'rgba(255, 205, 160, 0.4)';
-    ctx.shadowBlur = 64;
-    ctx.fillStyle = 'rgba(255, 222, 188, 0.09)';
+    if (stained) {
+      ctx.shadowColor = 'rgba(255, 205, 160, 0.4)';
+      ctx.shadowBlur = 64;
+      ctx.fillStyle = 'rgba(255, 222, 188, 0.09)';
+    } else {
+      ctx.shadowColor = 'rgba(120, 185, 255, 0.45)';
+      ctx.shadowBlur = 60;
+      ctx.fillStyle = 'rgba(100, 165, 235, 0.10)';
+    }
     ctx.fillRect(pane.x, pane.y, pane.w, pane.h);
     ctx.restore();
   }
 
   function drawFixedShards() {
+    if (!stained) {
+      // 빈 유리: 파편 경계 없이 한 장의 투명한 유리처럼
+      ctx.beginPath();
+      for (const s of shards) {
+        if (s.state !== 'fixed') continue;
+        const p = s.local;
+        ctx.moveTo(s.cx + p[0].x, s.cy + p[0].y);
+        for (let i = 1; i < p.length; i++) ctx.lineTo(s.cx + p[i].x, s.cy + p[i].y);
+        ctx.closePath();
+      }
+
+      const g = ctx.createLinearGradient(
+        pane.x, pane.y,
+        pane.x + pane.w, pane.y + pane.h
+      );
+      g.addColorStop(0.00, 'rgba(160, 205, 255, 0.16)');
+      g.addColorStop(0.45, 'rgba(120, 170, 230, 0.06)');
+      g.addColorStop(0.55, 'rgba(215, 240, 255, 0.13)');
+      g.addColorStop(1.00, 'rgba(140, 190, 245, 0.09)');
+
+      ctx.fillStyle = g;
+      ctx.fill();
+      return;
+    }
+
     for (const s of shards) {
       if (s.state !== 'fixed') continue;
       const p = s.local;
@@ -710,9 +750,13 @@
     const { x, y, w, h } = pane;
     ctx.save();
 
-    ctx.strokeStyle = 'rgba(255, 240, 218, 0.58)';
+    ctx.strokeStyle = stained
+      ? 'rgba(255, 240, 218, 0.58)'
+      : 'rgba(205, 235, 255, 0.55)';
     ctx.lineWidth = 1.2;
-    ctx.shadowColor = 'rgba(255, 220, 170, 0.8)';
+    ctx.shadowColor = stained
+      ? 'rgba(255, 220, 170, 0.8)'
+      : 'rgba(140, 200, 255, 0.8)';
     ctx.shadowBlur = 18;
     ctx.strokeRect(x, y, w, h);
     ctx.shadowBlur = 0;
@@ -740,11 +784,6 @@
   function drawShard(s) {
     if (s.alpha <= 0.01) return;
 
-    const [r, g, b] = s.color;
-    const lr = Math.min(255, r + 80);
-    const lg = Math.min(255, g + 80);
-    const lb = Math.min(255, b + 80);
-
     ctx.save();
     ctx.translate(s.x, s.y);
     ctx.rotate(s.rot);
@@ -757,22 +796,41 @@
     }
     ctx.closePath();
 
-    // 색유리 채움 + 은은한 발광
-    ctx.shadowColor = `rgba(${r}, ${g}, ${b}, 0.75)`;
-    ctx.shadowBlur = 10;
-    const bright = 0.58 + 0.16 * s.seed;
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${bright.toFixed(3)})`;
-    ctx.fill();
-    ctx.shadowBlur = 0;
+    if (stained) {
+      // 색유리 채움 + 은은한 발광
+      const [r, g, b] = s.color;
+      const lr = Math.min(255, r + 80);
+      const lg = Math.min(255, g + 80);
+      const lb = Math.min(255, b + 80);
 
-    ctx.lineWidth = 0.95;
-    ctx.strokeStyle = `rgba(${lr}, ${lg}, ${lb}, 0.85)`;
-    ctx.stroke();
+      ctx.shadowColor = `rgba(${r}, ${g}, ${b}, 0.75)`;
+      ctx.shadowBlur = 10;
+      const bright = 0.58 + 0.16 * s.seed;
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${bright.toFixed(3)})`;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      ctx.lineWidth = 0.95;
+      ctx.strokeStyle = `rgba(${lr}, ${lg}, ${lb}, 0.85)`;
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    } else {
+      // 빈 유리 파편
+      const bright = 0.10 + 0.10 * s.seed;
+      ctx.fillStyle = `rgba(150, 200, 255, ${bright.toFixed(3)})`;
+      ctx.fill();
+
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = 'rgba(200, 234, 255, 0.75)';
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    }
 
     ctx.beginPath();
     ctx.moveTo(s.hi[0].x, s.hi[0].y);
     ctx.lineTo(s.hi[1].x, s.hi[1].y);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
     ctx.lineWidth = 1.05;
     ctx.stroke();
 
@@ -851,8 +909,17 @@
       return;
     }
 
+    if (e.code === 'Digit1' || e.code === 'Numpad1') {
+      e.preventDefault();
+      stained = true;
+      recolorShards();
+      shake = Math.max(shake, 5);
+      return;
+    }
+
     if (e.code === 'Escape') {
       e.preventDefault();
+      stained = false;
       buildPane();
     }
   });
