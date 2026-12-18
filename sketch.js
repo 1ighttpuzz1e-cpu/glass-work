@@ -861,9 +861,10 @@
   function burstFirework(g, opts = {}) {
     const srcColors = opts.colors ||
       (g.colors.length ? g.colors : [[255, 214, 120]]);
-    const count = opts.count || 156;
+    const count = opts.count || 132;
     const particles = [];
     const reach = opts.reach || Math.max(220, Math.min(W, H) * 0.32);
+    let maxLife = 0;
 
     for (let i = 0; i < count; i++) {
       const c = srcColors[Math.floor(Math.random() * srcColors.length)];
@@ -877,38 +878,39 @@
       let speed, size, life, drag, grav, twinkle, streak;
 
       if (tier < 0.56) {
-        // 멀리 뻗는 주 불꽃: 빠르고 길게 날아가며 서서히 꺾여 내려온다
-        speed = rand(0.68, 1.48) * reach;
-        size = rand(1.1, 2.4);
-        life = rand(1.05, 1.85);
-        drag = 0.977;
-        grav = 74;
-        twinkle = Math.random() < 0.35 ? rand(18, 34) : 0;
+        // 천천히 길게 뻗는 주 불꽃: 완만하게 감속하며 궤적이 또렷하게 보인다
+        speed = rand(0.45, 0.95) * reach;
+        size = rand(1.3, 2.7);
+        life = rand(1.9, 2.8);
+        drag = 0.986;
+        grav = 36;
+        twinkle = Math.random() < 0.3 ? rand(11, 20) : 0;
         streak = true;
       } else if (tier < 0.86) {
-        // 안쪽으로 퍼지는 잔불: 느리고 오래 깜빡인다
-        speed = rand(0.22, 0.7) * reach;
-        size = rand(0.9, 2.0);
-        life = rand(1.35, 2.25);
-        drag = 0.981;
-        grav = 44;
-        twinkle = Math.random() < 0.55 ? rand(14, 28) : 0;
+        // 안쪽에서 천천히 흩어지며 오래 깜빡이는 잔불
+        speed = rand(0.16, 0.46) * reach;
+        size = rand(1.0, 2.2);
+        life = rand(2.0, 2.9);
+        drag = 0.988;
+        grav = 24;
+        twinkle = Math.random() < 0.55 ? rand(8, 16) : 0;
         streak = false;
       } else {
-        // 중심에서 천천히 흩어지는 큰 불씨
-        speed = rand(0.06, 0.32) * reach;
-        size = rand(1.9, 3.4);
-        life = rand(1.55, 2.3);
-        drag = 0.985;
-        grav = 28;
-        twinkle = rand(8, 16);
+        // 중심에서 아주 천천히 떠오르는 큰 불씨
+        speed = rand(0.04, 0.2) * reach;
+        size = rand(2.1, 3.8);
+        life = rand(2.2, 3.0);
+        drag = 0.99;
+        grav = 15;
+        twinkle = rand(5, 10);
         streak = false;
       }
+      if (life > maxLife) maxLife = life;
 
       particles.push({
         x: g.x, y: g.y,
         vx: Math.cos(ang) * speed,
-        vy: Math.sin(ang) * speed - rand(0, 22),
+        vy: Math.sin(ang) * speed - rand(0, 10),
         color: [r, gg, b],
         age: 0,
         life,
@@ -924,14 +926,14 @@
     fireworks.push({
       x: g.x, y: g.y,
       age: 0,
-      life: 2.35,
+      life: maxLife + 0.12,
       flashR: reach * 1.5,
       ringR: reach * 1.08,
       ring2R: reach * 0.72,
       colors: srcColors,
       particles
     });
-    shake = Math.max(shake, opts.shakeAmt || 15);
+    shake = Math.max(shake, opts.shakeAmt || 11);
   }
 
   /* ---------- ↑키: 0으로 모은 뒤 무작위 위치·다양한 색의 다중 불꽃놀이 ---------- */
@@ -988,11 +990,11 @@
 
   function launchFinale() {
     const baseReach = Math.max(220, Math.min(W, H) * 0.32);
-    const total = 6 + Math.floor(Math.random() * 3); // 6~8발
-    let delay = 0.06;
+    const total = 5 + Math.floor(Math.random() * 2); // 5~6발
+    let delay = 0.55; // 먼저 중심 불꽃이 퍼지는 모습을 볼 시간
 
     for (let i = 0; i < total; i++) {
-      const scale = rand(0.56, 0.95);
+      const scale = rand(0.6, 0.95);
       finaleQueue.push({
         x: rand(W * 0.16, W * 0.84),
         y: rand(H * 0.15, H * 0.68),
@@ -1001,9 +1003,9 @@
         reach: baseReach * scale,
         colors: randomBurstColors()
       });
-      delay += rand(0.11, 0.24);
+      delay += rand(0.34, 0.62);
     }
-    shake = Math.max(shake, 7);
+    shake = Math.max(shake, 5);
   }
 
   function updateFinaleQueue(dt) {
@@ -1018,9 +1020,9 @@
       i--;
       burstFirework({ x: b.x, y: b.y, colors: [] }, {
         colors: b.colors,
-        count: Math.round(92 + 42 * b.scale),
+        count: Math.round(72 + 38 * b.scale),
         reach: b.reach,
-        shakeAmt: 5 + 6 * b.scale
+        shakeAmt: 3 + 4 * b.scale
       });
     }
   }
@@ -1055,15 +1057,15 @@
     for (const fw of fireworks) {
       const a = fw.age;
 
-      // 1) 터지는 순간의 섬광
-      if (a < 0.45) {
-        const k = a / 0.45;
-        const R = fw.flashR * (0.3 + 0.7 * (1 - Math.pow(1 - k, 2)));
-        const fa = Math.pow(1 - k, 2.3);
+      // 1) 터지는 순간의 은은하게 오래 남는 섬광
+      if (a < 0.75) {
+        const k = a / 0.75;
+        const R = fw.flashR * (0.25 + 0.75 * (1 - Math.pow(1 - k, 2)));
+        const fa = Math.pow(1 - k, 2.0);
         const fg = ctx.createRadialGradient(fw.x, fw.y, 0, fw.x, fw.y, R);
-        fg.addColorStop(0, `rgba(255, 251, 236, ${(0.95 * fa).toFixed(3)})`);
-        fg.addColorStop(0.22, `rgba(255, 230, 160, ${(0.62 * fa).toFixed(3)})`);
-        fg.addColorStop(0.55, `rgba(255, 184, 96, ${(0.2 * fa).toFixed(3)})`);
+        fg.addColorStop(0, `rgba(255, 251, 236, ${(0.82 * fa).toFixed(3)})`);
+        fg.addColorStop(0.22, `rgba(255, 230, 160, ${(0.5 * fa).toFixed(3)})`);
+        fg.addColorStop(0.55, `rgba(255, 184, 96, ${(0.15 * fa).toFixed(3)})`);
         fg.addColorStop(1, 'rgba(255, 170, 80, 0)');
         ctx.fillStyle = fg;
         ctx.beginPath();
@@ -1071,31 +1073,31 @@
         ctx.fill();
       }
 
-      // 2) 퍼져나가는 충격파 링 2겹
-      if (a < 0.8) {
-        const k = a / 0.8;
-        const r = 8 + fw.ringR * (1 - Math.pow(1 - k, 2.4));
-        const ra = Math.pow(1 - k, 1.7);
-        ctx.strokeStyle = `rgba(255, 238, 196, ${(0.6 * ra).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.6, 3.6 * (1 - k));
+      // 2) 천천히 퍼져나가는 충격파 링 2겹
+      if (a < 1.6) {
+        const k = Math.min(1, a / 1.6);
+        const r = 8 + fw.ringR * (1 - Math.pow(1 - k, 2.0));
+        const ra = Math.pow(1 - k, 1.35);
+        ctx.strokeStyle = `rgba(255, 238, 196, ${(0.46 * ra).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.5, 2.8 * (1 - k));
         ctx.beginPath();
         ctx.arc(fw.x, fw.y, r, 0, TWO_PI);
         ctx.stroke();
 
-        const k2 = Math.min(1, a / 0.62);
-        const r2 = 6 + fw.ring2R * (1 - Math.pow(1 - k2, 2.2));
-        ctx.strokeStyle = `rgba(255, 214, 150, ${(0.34 * Math.pow(1 - k2, 1.8)).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.5, 2.2 * (1 - k2));
+        const k2 = Math.min(1, a / 1.15);
+        const r2 = 6 + fw.ring2R * (1 - Math.pow(1 - k2, 1.9));
+        ctx.strokeStyle = `rgba(255, 214, 150, ${(0.26 * Math.pow(1 - k2, 1.5)).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.4, 1.8 * (1 - k2));
         ctx.beginPath();
         ctx.arc(fw.x, fw.y, r2, 0, TWO_PI);
         ctx.stroke();
       }
 
-      // 3) 불꽃 파티클: 궤적 + 깜빡이는 불씨
+      // 3) 불꽃 파티클: 길어진 궤적 + 깜빡이는 불씨
       for (const p of fw.particles) {
         if (p.age >= p.life) continue;
         const t = p.age / p.life;
-        const env = Math.pow(1 - t, 1.3);
+        const env = Math.pow(1 - t, 1.2);
         const tw = p.twinkle
           ? 0.4 + 0.6 * Math.pow(Math.abs(Math.sin(p.age * p.twinkle + p.seed)), 1.4)
           : 1;
@@ -1105,25 +1107,33 @@
         const [r, g, b] = p.color;
         const sp = Math.hypot(p.vx, p.vy);
 
-        if (p.streak && sp > 12) {
-          const tl = Math.min(0.05, 26 / sp);
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(al * 0.82).toFixed(3)})`;
-          ctx.lineWidth = p.size * (0.55 + 0.45 * env);
+        if (p.streak) {
+          // 주 불꽃의 부드러운 발광점
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(al * 0.28).toFixed(3)})`;
           ctx.beginPath();
-          ctx.moveTo(p.x - p.vx * tl, p.y - p.vy * tl);
-          ctx.lineTo(p.x, p.y);
-          ctx.stroke();
-        } else if (al > 0.08) {
+          ctx.arc(p.x, p.y, p.size * 2.4, 0, TWO_PI);
+          ctx.fill();
+
+          if (sp > 8) {
+            const tl = Math.min(0.085, 34 / sp);
+            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(al * 0.78).toFixed(3)})`;
+            ctx.lineWidth = p.size * (0.55 + 0.45 * env);
+            ctx.beginPath();
+            ctx.moveTo(p.x - p.vx * tl, p.y - p.vy * tl);
+            ctx.lineTo(p.x, p.y);
+            ctx.stroke();
+          }
+        } else if (al > 0.06) {
           // 가느다란 잔불 후광
-          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(al * 0.22).toFixed(3)})`;
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(al * 0.24).toFixed(3)})`;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size * 2.1, 0, TWO_PI);
+          ctx.arc(p.x, p.y, p.size * 2.3, 0, TWO_PI);
           ctx.fill();
         }
 
-        ctx.fillStyle = `rgba(255, 250, 232, ${(al * 0.88).toFixed(3)})`;
+        ctx.fillStyle = `rgba(255, 250, 232, ${(al * 0.9).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size * (0.32 + 0.5 * env), 0, TWO_PI);
+        ctx.arc(p.x, p.y, p.size * (0.32 + 0.48 * env), 0, TWO_PI);
         ctx.fill();
       }
     }
