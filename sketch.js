@@ -614,7 +614,8 @@
         s.vx *= Math.pow(0.985, dt * 60);
         s.vr *= Math.pow(0.995, dt * 60);
 
-        if (s.life > 1.1) s.alpha = Math.max(0, s.alpha - dt * 0.45);
+        // 흩뿌려진 파편이 너무 오래 떠 있지 않도록 조금 더 빨리 사라지게
+        if (s.life > 0.9) s.alpha = Math.max(0, s.alpha - dt * 0.65);
       } else if (s.state === 'return') {
         s.t += dt;
         if (s.t >= s.delay) attractor.apply(s, dt);
@@ -634,9 +635,9 @@
     if (mode === 'air') {
       airElapsed += dt;
       const alive = shards.some(s => s.alpha > 0.01);
-      if (!alive && airElapsed > 1.5) {
+      if (!alive && airElapsed > 1.2) {
         resetTimer += dt;
-        if (resetTimer > 0.7) buildPane();
+        if (resetTimer > 0.45) buildPane();
       }
     }
   }
@@ -800,9 +801,10 @@
       // 색유리 채움 + 은은한 발광
       const [r, g, b] = s.color;
 
+      // 파편 발광은 고정 상태에서만 (흩뿌리기/합치기 중 렌더링 부담을 줄인다)
       ctx.shadowColor = `rgba(${r}, ${g}, ${b}, 0.75)`;
-      ctx.shadowBlur = 10;
-      const bright = 0.58 + 0.16 * s.seed;
+      ctx.shadowBlur = s.state === 'fixed' ? 10 : 0;
+      const bright = s.state === 'fixed' ? 0.58 + 0.16 * s.seed : 0.68 + 0.14 * s.seed;
       ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${bright.toFixed(3)})`;
       ctx.fill();
       ctx.shadowBlur = 0;
