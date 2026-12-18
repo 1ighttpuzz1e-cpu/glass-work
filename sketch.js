@@ -13,7 +13,7 @@
   let gatherReady = false; // 0으로 수렴을 시작한 뒤 ↑ 불꽃놀이를 허용
   let upQueued = false; // 수렴 중 ↑를 누르면 모양 완성 후 다중 불꽃놀이 예약
   let lastShapeIndex = -1; // 0키 수렴 모양이 연속으로 겹치지 않게
-  let lastTextIndex = -1; // ↓키 수렴 글씨가 연속으로 겹치지 않게
+  let lastTextIndex = -1; // '-'키 수렴 글씨가 연속으로 겹치지 않게
   let finaleQueue = []; // ↑로 예약된 무작위 다중 불꽃들
   let fireworks = []; // 수렴 후 터지는 불꽃놀이
   let stained = false; // false: 빈 유리, true: 스테인드글라스
@@ -896,7 +896,7 @@
     let textLayout = null;
     let points;
     if (kind === 'text') {
-      // ↓: 문구 셋 중 하나를 무작위로 고른다 (바로 전에 나온 문구는 피한다)
+      // '-': 문구 셋 중 하나를 무작위로 고른다 (바로 전에 나온 문구는 피한다)
       let idx;
       do {
         idx = Math.floor(Math.random() * GATHER_TEXTS.length);
@@ -1405,7 +1405,7 @@
     return { name: SHAPES[idx].name, points: pts };
   }
 
-  /* ---------- ↓키: 반딧불이가 만들어내는 글씨 문구 ---------- */
+  /* ---------- '-'키: 반딧불이가 만들어내는 글씨 문구 ---------- */
 
   const GATHER_TEXTS = [
     '2027 HAPPY NEW YEAR!',
@@ -2242,9 +2242,9 @@
       return;
     }
 
-    if (e.code === 'ArrowDown') {
+    if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-') {
       e.preventDefault();
-      // ↓: 반딧불이를 랜덤 글씨 문구로 모은다
+      // '-': 반딧불이를 랜덤 글씨 문구로 모은다
       startGather('text');
       return;
     }
