@@ -10,6 +10,9 @@
   let confetti = [];
   let fireflies = [];
   let gather = null; // 0키: 흩뿌려진 반딧불이를 하나로 모으는 수렴점
+  let gatherReady = false; // 0으로 수렴을 시작한 뒤 ↑ 불꽃놀이를 허용
+  let upQueued = false; // 수렴 중 ↑를 누르면 수렴 완료 후 다중 불꽃놀이 예약
+  let finaleQueue = []; // ↑로 예약된 무작위 다중 불꽃들
   let fireworks = []; // 수렴 후 터지는 불꽃놀이
   let shake = 0;
   let stained = false; // false: 빈 유리, true: 스테인드글라스
@@ -251,6 +254,9 @@
     resetTimer = 0;
     fireflies = [];
     gather = null;
+    gatherReady = false;
+    upQueued = false;
+    finaleQueue = [];
     fireworks = [];
     repeller.active = false;
     repeller.power = 0;
@@ -508,6 +514,9 @@
 
     fireflies = [];
     gather = null;
+    gatherReady = false;
+    upQueued = false;
+    finaleQueue = [];
     fireworks = [];
     for (const s of shards) {
       s.state = 'air';
@@ -815,6 +824,8 @@
       absorbed: 0,
       colors: []
     };
+    gatherReady = true; // 이제 ↑로 무작위 다중 불꽃놀이를 터뜨릴 수 있다
+    upQueued = false;
     shake = Math.max(shake, 6);
   }
 
@@ -828,21 +839,31 @@
 
     if (gather.absorbed === 0 && fireflies.length === 0 && !pending) {
       gather = null; // 모을 반딧불이가 없으면 해제
+      upQueued = false;
       return;
     }
 
     const allHere = gather.absorbed > 0 && fireflies.length === 0 && !pending;
     if (allHere || gather.t > 5) {
-      if (gather.absorbed > 0) burstFirework(gather);
+      const g = gather;
       gather = null;
+      if (g.absorbed > 0) {
+        burstFirework(g);
+        if (upQueued) {
+          upQueued = false;
+          launchFinale(); // 수렴 중 예약된 ↑: 중심 불꽃과 함께 무작위 다중 불꽃놀이
+        }
+      }
+      upQueued = false;
     }
   }
 
-  function burstFirework(g) {
-    const srcColors = g.colors.length ? g.colors : [[255, 214, 120]];
-    const count = 156;
+  function burstFirework(g, opts = {}) {
+    const srcColors = opts.colors ||
+      (g.colors.length ? g.colors : [[255, 214, 120]]);
+    const count = opts.count || 156;
     const particles = [];
-    const reach = Math.max(220, Math.min(W, H) * 0.32);
+    const reach = opts.reach || Math.max(220, Math.min(W, H) * 0.32);
 
     for (let i = 0; i < count; i++) {
       const c = srcColors[Math.floor(Math.random() * srcColors.length)];
@@ -910,7 +931,98 @@
       colors: srcColors,
       particles
     });
-    shake = Math.max(shake, 15);
+    shake = Math.max(shake, opts.shakeAmt || 15);
+  }
+
+  /* ---------- ↑키: 0으로 모은 뒤 무작위 위치·다양한 색의 다중 불꽃놀이 ---------- */
+
+  function hslToRgb(h, s, l) {
+    h = (((h % 360) + 360) % 360) / 360;
+    s /= 100;
+    l /= 100;
+    if (s === 0) {
+      const v = Math.round(l * 255);
+      return [v, v, v];
+    }
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const channel = (t) => {
+      t = ((t % 1) + 1) % 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    return [
+      Math.round(channel(h + 1 / 3) * 255),
+      Math.round(channel(h) * 255),
+      Math.round(channel(h - 1 / 3) * 255)
+    ];
+  }
+
+  function randomBurstColors() {
+    // 불꽃마다 색상환에서 무작위 기준색을 잡고 2~3가지 색으로 퍼뜨린다
+    const n = 2 + Math.floor(Math.random() * 2);
+    const base = Math.random() * 360;
+    const colors = [];
+    for (let i = 0; i < n; i++) {
+      const hue = base + i * rand(80, 170) + (i ? rand(-18, 18) : 0);
+      colors.push(hslToRgb(hue, rand(78, 100), rand(54, 64)));
+    }
+    return colors;
+  }
+
+  function queueFinale() {
+    // 0으로 반딧불이를 모은 상태에서만 ↑가 동작한다
+    if (mode !== 'air' || !stained || !gatherReady) return;
+
+    gatherReady = false;
+    if (gather) {
+      // 아직 수렴 중이면 수렴이 끝난 뒤 중심 불꽃과 함께 터지도록 예약
+      upQueued = true;
+      shake = Math.max(shake, 5);
+      return;
+    }
+    launchFinale();
+  }
+
+  function launchFinale() {
+    const baseReach = Math.max(220, Math.min(W, H) * 0.32);
+    const total = 6 + Math.floor(Math.random() * 3); // 6~8발
+    let delay = 0.06;
+
+    for (let i = 0; i < total; i++) {
+      const scale = rand(0.56, 0.95);
+      finaleQueue.push({
+        x: rand(W * 0.16, W * 0.84),
+        y: rand(H * 0.15, H * 0.68),
+        delay,
+        scale,
+        reach: baseReach * scale,
+        colors: randomBurstColors()
+      });
+      delay += rand(0.11, 0.24);
+    }
+    shake = Math.max(shake, 7);
+  }
+
+  function updateFinaleQueue(dt) {
+    if (!finaleQueue.length) return;
+
+    for (let i = 0; i < finaleQueue.length; i++) {
+      const b = finaleQueue[i];
+      b.delay -= dt;
+      if (b.delay > 0) continue;
+
+      finaleQueue.splice(i, 1);
+      i--;
+      burstFirework({ x: b.x, y: b.y, colors: [] }, {
+        colors: b.colors,
+        count: Math.round(92 + 42 * b.scale),
+        reach: b.reach,
+        shakeAmt: 5 + 6 * b.scale
+      });
+    }
   }
 
   function updateFireworks(dt) {
@@ -1029,6 +1141,9 @@
     shake = 0;
     fireflies = [];
     gather = null;
+    gatherReady = false;
+    upQueued = false;
+    finaleQueue = [];
     fireworks = [];
 
     const cx = pane.x + pane.w / 2;
@@ -1061,6 +1176,7 @@
     updateConfetti(dt);
     updateGather(dt);
     updateFireflies(dt);
+    updateFinaleQueue(dt);
     updateFireworks(dt);
 
     for (const s of shards) {
@@ -1125,7 +1241,8 @@
     if (mode === 'air') {
       airElapsed += dt;
       const alive = shards.some(s => s.alpha > 0.01) ||
-        fireflies.length > 0 || gather !== null || fireworks.length > 0;
+        fireflies.length > 0 || gather !== null || finaleQueue.length > 0 ||
+        fireworks.length > 0;
       if (!alive && airElapsed > 1.2) {
         resetTimer += dt;
         if (resetTimer > 0.45) buildPane();
@@ -1547,6 +1664,13 @@
       e.preventDefault();
       // 흩뿌려진 상태일 때만 반딧불이를 하나로 모은다
       startGather();
+      return;
+    }
+
+    if (e.code === 'ArrowUp') {
+      e.preventDefault();
+      // 0으로 반딧불이를 모은 뒤 ↑를 누르면 무작위 다중 불꽃놀이
+      queueFinale();
       return;
     }
 
