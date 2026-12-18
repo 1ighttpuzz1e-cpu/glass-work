@@ -1264,13 +1264,70 @@
     return rotatePoints(resampleOutline(dense, n, 0.02), rand(-0.32, 0.32));
   }
 
+  function shapePuzzle(n) {
+    // 퍼즐 조각: 위·오른쪽은 튀어나온 꼭지, 아래·왼쪽은 들어간 홈
+    const D = 0.72;
+    const neck = rand(0.1, 0.13);   // 꼭지 원 중심이 변에서 떨어진 거리
+    const knobR = rand(0.19, 0.23);  // 꼭지 반지름
+    const corners = [
+      [-D, -D], [D, -D], [D, D], [-D, D]
+    ];
+    // 각 변의 바깥쪽 법선과 꼭지(튀어나옴)/홈(들어감) 여부
+    const sides = [
+      { out: [0, -1], knob: true },   // 위: 바깥으로 튀어나온 꼭지
+      { out: [1, 0], knob: true },    // 오른쪽: 바깥 꼭지
+      { out: [0, 1], knob: false },   // 아래: 안쪽으로 들어간 홈
+      { out: [-1, 0], knob: false }   // 왼쪽: 안쪽 홈
+    ];
+    const mod = (x) => ((x % TWO_PI) + TWO_PI) % TWO_PI;
+    const dense = [];
+
+    for (let s = 0; s < 4; s++) {
+      const A = corners[s], B = corners[(s + 1) % 4];
+      const tx = B[0] - A[0], ty = B[1] - A[1];
+      const len = Math.hypot(tx, ty);
+      const T = [tx / len, ty / len];
+      const dir = sides[s].knob ? 1 : -1;
+      const nx = sides[s].out[0] * dir, ny = sides[s].out[1] * dir;
+      const M = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+      const C = [M[0] + nx * neck, M[1] + ny * neck];
+      const half = Math.sqrt(knobR * knobR - neck * neck);
+      const P1 = [M[0] - T[0] * half, M[1] - T[1] * half];
+      const P2 = [M[0] + T[0] * half, M[1] + T[1] * half];
+
+      // 변을 따라 꼭지/홈 시작점까지
+      const seg = 10;
+      for (let k = 0; k < seg; k++) {
+        const t = k / seg;
+        dense.push([A[0] + (P1[0] - A[0]) * t, A[1] + (P1[1] - A[1]) * t]);
+      }
+
+      // 원호: P1 → 바깥 꼭대기 → P2 를 지나는 쪽으로 돈다
+      const a1 = Math.atan2(P1[1] - C[1], P1[0] - C[0]);
+      const a2 = Math.atan2(P2[1] - C[1], P2[0] - C[0]);
+      const ap = Math.atan2(ny, nx);
+      const diff = mod(a2 - a1);
+      const sweep = mod(ap - a1) <= diff ? diff : -(TWO_PI - diff);
+      const arcSeg = 26;
+      for (let k = 0; k < arcSeg; k++) {
+        const a = a1 + sweep * (k / arcSeg);
+        dense.push([C[0] + Math.cos(a) * knobR, C[1] + Math.sin(a) * knobR]);
+      }
+    }
+
+    // 조각 무게중심을 원점 근처로 맞추고 살짝 기울인다
+    for (const p of dense) { p[0] -= 0.15; p[1] += 0.15; }
+    return rotatePoints(resampleOutline(dense, n, 0.016), rand(-0.42, 0.42));
+  }
+
   const SHAPES = [
     { name: 'galaxy', build: shapeGalaxy },
     { name: 'star', build: shapeStar },
     { name: 'moon', build: shapeMoon },
     { name: 'smiley', build: shapeSmiley },
     { name: 'flame', build: shapeFlame },
-    { name: 'heart', build: shapeHeart }
+    { name: 'heart', build: shapeHeart },
+    { name: 'puzzle', build: shapePuzzle }
   ];
 
   function buildGatherShape(n, cx, cy) {
