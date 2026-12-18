@@ -8,6 +8,7 @@
   let crackLines = [];
   let flashes = [];
   let confetti = [];
+  let fireflies = [];
   let shake = 0;
   let stained = false; // false: 빈 유리, true: 스테인드글라스
   let mode = 'intact'; // intact | cracked | air
@@ -216,6 +217,7 @@
     shake = 0;
     airElapsed = 0;
     resetTimer = 0;
+    fireflies = [];
     repeller.active = false;
     repeller.power = 0;
     repeller.soft = false;
@@ -470,11 +472,17 @@
     resetTimer = 0;
     shake = 20;
 
+    fireflies = [];
     for (const s of shards) {
       s.state = 'air';
       s.life = 0;
       s.alpha = 1;
+      s.emitFirefly = false;
+      s.fireflyBorn = false;
     }
+
+    // 스테인드글라스: 녹아내린 물감에서 반딧불이가 태어나 날아간다
+    if (stained) markFireflyEmitters();
 
     // 중심의 척력점(repeller)이 모든 파편을 사방으로 밀어낸다
     repeller.trigger(cx, cy, shards);
@@ -578,6 +586,114 @@
     }
   }
 
+  /* ---------- 반딧불이: 녹아내린 파편에서 태어나 날아간다 ---------- */
+
+  function markFireflyEmitters() {
+    const n = shards.length;
+    if (!n) return;
+    const count = Math.min(120, n);
+    const idxs = shards.map((_, i) => i);
+    for (let k = 0; k < count; k++) {
+      const j = k + Math.floor(Math.random() * (n - k));
+      const tmp = idxs[k]; idxs[k] = idxs[j]; idxs[j] = tmp;
+      shards[idxs[k]].emitFirefly = true;
+    }
+  }
+
+  function spawnFireflyFrom(s) {
+    const [r, g, b] = s.color;
+    const warm = 0.55;
+    const cr = Math.min(255, Math.round(r * (1 - warm) + 255 * warm));
+    const cg = Math.min(255, Math.round(g * (1 - warm) + 228 * warm));
+    const cb = Math.min(255, Math.round(b * (1 - warm) + 132 * warm));
+
+    const baseAng = Math.atan2(s.vy, s.vx) + rand(-0.7, 0.7);
+    const speed = rand(24, 68);
+
+    fireflies.push({
+      x: s.x + rand(-5, 5),
+      y: s.y + rand(-5, 5),
+      vx: Math.cos(baseAng) * speed + rand(-8, 8),
+      vy: Math.sin(baseAng) * speed - rand(8, 26),
+      color: [cr, cg, cb],
+      age: 0,
+      life: rand(2.1, 3.3),
+      size: rand(1.5, 2.9),
+      seed: rand(0, TWO_PI),
+      flicker: rand(5, 9),
+      wob: rand(1.2, 2.2)
+    });
+  }
+
+  function updateFireflies(dt) {
+    for (let i = fireflies.length - 1; i >= 0; i--) {
+      const f = fireflies[i];
+      f.age += dt;
+      if (f.age >= f.life) {
+        fireflies.splice(i, 1);
+        continue;
+      }
+
+      // 나풀거리며 살짝 위로 떠오르는 비행
+      f.vx += Math.sin(f.age * f.wob * 2.3 + f.seed) * 46 * dt;
+      f.vy += Math.cos(f.age * f.wob * 1.9 + f.seed * 1.7) * 36 * dt - 11 * dt;
+      const damp = Math.pow(0.99, dt * 60);
+      f.vx *= damp;
+      f.vy *= damp;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+    }
+  }
+
+  function drawFireflies() {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    for (const f of fireflies) {
+      const t = f.age / f.life;
+      const env = Math.min(1, f.age / 0.35) *
+        (t < 0.62 ? 1 : Math.max(0, 1 - (t - 0.62) / 0.38));
+      const twinkle = 0.55 + 0.45 * Math.sin(f.age * f.flicker + f.seed);
+      const a = env * twinkle;
+      if (a <= 0.02) continue;
+
+      const [r, g, b] = f.color;
+      const sp = Math.hypot(f.vx, f.vy) || 1;
+      const tx = f.vx / sp, ty = f.vy / sp;
+
+      // 꼬리: 날아간 자리에 남는 잔광
+      for (let k = 4; k >= 1; k--) {
+        const d = k * (5 + sp * 0.055);
+        const px = f.x - tx * d + Math.sin(f.age * 6 + f.seed + k) * 1.6;
+        const py = f.y - ty * d + Math.cos(f.age * 5 + f.seed * 1.3 + k) * 1.6;
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(a * 0.22 * (1 - k / 5)).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, f.size * (1 - k * 0.14), 0, TWO_PI);
+        ctx.fill();
+      }
+
+      // 발광 후광
+      const R = f.size * (5 + 2.5 * twinkle);
+      const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, R);
+      grad.addColorStop(0, `rgba(255, 250, 220, ${(0.95 * a).toFixed(3)})`);
+      grad.addColorStop(0.22, `rgba(${r}, ${g}, ${b}, ${(0.75 * a).toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(0.22 * a).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, R, 0, TWO_PI);
+      ctx.fill();
+
+      // 밝은 심지
+      ctx.fillStyle = `rgba(255, 252, 232, ${(0.9 * a).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.size * 0.62, 0, TWO_PI);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
   /* ---------- 엔터: 흩어진 파편을 제자리로 모아 다시 한 장의 유리판으로 ---------- */
 
   function startReassemble() {
@@ -586,6 +702,7 @@
     mode = 'return';
     resetTimer = 0;
     shake = 0;
+    fireflies = [];
 
     const cx = pane.x + pane.w / 2;
     const cy = pane.y + pane.h / 2;
@@ -615,6 +732,7 @@
     }
 
     updateConfetti(dt);
+    updateFireflies(dt);
 
     for (const s of shards) {
       if (s.state === 'air') {
@@ -636,8 +754,15 @@
           s.vx *= Math.pow(0.988, dt * 60);
           s.vr *= Math.pow(0.994, dt * 60);
 
-          // 형태가 풀려 물감처럼 번지며 천천히 옅어짐
-          if (s.life > 1.9) s.alpha = Math.max(0, s.alpha - dt * 0.34);
+          // 형태가 풀려 물감처럼 번지며 천천히 옅어지다, 반딧불이로 이어지며 빠르게 사라짐
+          if (s.life > 1.9) {
+            const fadeRate = s.life > 2.5 ? 1.25 : 0.34;
+            s.alpha = Math.max(0, s.alpha - dt * fadeRate);
+          }
+          if (s.emitFirefly && !s.fireflyBorn && s.life >= 2.55) {
+            s.fireflyBorn = true;
+            spawnFireflyFrom(s);
+          }
         } else {
           s.vy += 170 * dt;
           if (repeller.active) repeller.apply(s, dt);
@@ -669,7 +794,7 @@
 
     if (mode === 'air') {
       airElapsed += dt;
-      const alive = shards.some(s => s.alpha > 0.01);
+      const alive = shards.some(s => s.alpha > 0.01) || fireflies.length > 0;
       if (!alive && airElapsed > 1.2) {
         resetTimer += dt;
         if (resetTimer > 0.45) buildPane();
@@ -701,6 +826,8 @@
     for (const s of shards) {
       if (s.state !== 'fixed') drawShard(s);
     }
+
+    if (fireflies.length) drawFireflies();
 
     if (paneVisible) {
       drawPaneOverlay();
@@ -884,7 +1011,7 @@
 
   function drawMeltingShard(s) {
     // m: 0 = 날카로운 파편, 1 = 완전히 풀려 번진 물감
-    const m = smoothstep((s.life - 0.55) / 2.5);
+    const m = smoothstep((s.life - 0.55) / 2.0);
     const pts = meltedShardPts(s, m);
     const [r, g, b] = s.color;
 
