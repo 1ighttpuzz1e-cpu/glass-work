@@ -15,6 +15,94 @@
   const TWO_PI = Math.PI * 2;
   const rand = (a, b) => a + Math.random() * (b - a);
 
+  /* ---------- 힘: Repeller(척력) / Attractor(인력) ---------- */
+
+  // 스페이스바를 누르면 유리 중심이 척력점(repeller)이 되어 파편을 사방으로 밀어낸다
+  const repeller = {
+    x: 0, y: 0,
+    strength: 760,
+    radius: 0,
+    power: 0,
+    active: false,
+
+    trigger(cx, cy, list) {
+      this.x = cx;
+      this.y = cy;
+      this.radius = Math.max(W, H) * 1.5;
+      this.power = 1;
+      this.active = true;
+
+      for (const s of list) {
+        const dx = s.x - cx;
+        const dy = s.y - cy;
+        const d = Math.hypot(dx, dy);
+        const base = d > 14 ? Math.atan2(dy, dx) : rand(0, TWO_PI);
+
+        s.freeAng = base;
+        s.spread = rand(-0.95, 0.95);
+
+        // 척력점에서 밀려나는 방향 + 큰 각도 흔들림 → 중구난방
+        const ang = base + s.spread;
+        const speed = rand(240, 940) * (0.75 + 0.5 * s.seed);
+        s.vx = Math.cos(ang) * speed + rand(-140, 140);
+        s.vy = Math.sin(ang) * speed + rand(-140, 140);
+      }
+    },
+
+    apply(s, dt) {
+      const dx = s.x - this.x;
+      const dy = s.y - this.y;
+      const d = Math.hypot(dx, dy);
+      const base = d > 14 ? Math.atan2(dy, dx) : s.freeAng;
+      const ang = base + s.spread;
+      const falloff = Math.max(0.25, 1 - d / this.radius);
+      const acc = this.strength * this.power * falloff;
+
+      s.vx += Math.cos(ang) * acc * dt;
+      s.vy += Math.sin(ang) * acc * dt;
+    }
+  };
+
+  // 엔터를 누르면 각 파편의 제자리(원래 파편 중심)가 인력점(attractor)이 되어
+  // 용수철 인력 + 감쇠로 유리판이 되도록 끌어당긴다
+  const attractor = {
+    stiffness: 78,
+    damping: 16,
+    rotStiffness: 34,
+    rotDamping: 9.5,
+
+    apply(s, dt) {
+      // 위치 인력
+      const ax = (s.cx - s.x) * this.stiffness - s.vx * this.damping;
+      const ay = (s.cy - s.y) * this.stiffness - s.vy * this.damping;
+      s.vx += ax * dt;
+      s.vy += ay * dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+
+      // 회전도 0으로 끌어당김
+      const angAcc = (0 - s.rot) * this.rotStiffness - s.vr * this.rotDamping;
+      s.vr += angAcc * dt;
+      s.rot += s.vr * dt;
+
+      // 흩어지며 옅어진 투명도도 서서히 원래대로
+      s.alpha += (1 - s.alpha) * Math.min(1, dt * 9);
+
+      const dist = Math.hypot(s.cx - s.x, s.cy - s.y);
+      const speed = Math.hypot(s.vx, s.vy);
+      if (dist < 1.2 && speed < 14 && Math.abs(s.rot) < 0.03 && Math.abs(s.vr) < 0.3) {
+        s.state = 'fixed';
+        s.x = s.cx;
+        s.y = s.cy;
+        s.rot = 0;
+        s.vx = 0;
+        s.vy = 0;
+        s.vr = 0;
+        s.alpha = 1;
+      }
+    }
+  };
+
   /* ---------- 기하 도우미 ---------- */
 
   function signedArea(poly) {
@@ -64,6 +152,8 @@
     shake = 0;
     airElapsed = 0;
     resetTimer = 0;
+    repeller.active = false;
+    repeller.power = 0;
   }
 
   function panePoly() {
@@ -312,23 +402,13 @@
     shake = 20;
 
     for (const s of shards) {
-      const dx = s.x - cx;
-      const dy = s.y - cy;
-      const d = Math.hypot(dx, dy);
-
-      // 중심에서 바깥으로 퍼지되, 방향을 크게 흔들어 사방으로 중구난방 흩어지게
-      const base = d > 14
-        ? Math.atan2(dy, dx) + rand(-0.95, 0.95)
-        : rand(0, TWO_PI);
-      const speed = rand(240, 940) * (0.75 + 0.5 * s.seed);
-
       s.state = 'air';
       s.life = 0;
       s.alpha = 1;
-      s.vx = Math.cos(base) * speed + rand(-140, 140);
-      s.vy = Math.sin(base) * speed + rand(-140, 140);
-      s.vr = rand(-14, 14);
     }
+
+    // 중심의 척력점(repeller)이 모든 파편을 사방으로 밀어낸다
+    repeller.trigger(cx, cy, shards);
   }
 
   /* ---------- 엔터: 흩어진 파편을 제자리로 모아 다시 한 장의 유리판으로 ---------- */
@@ -346,13 +426,7 @@
 
     for (const s of shards) {
       s.state = 'return';
-      s.fromX = s.x;
-      s.fromY = s.y;
-      s.fromRot = s.rot;
       s.fromAlpha = Math.max(s.alpha, 0.25);
-      s.x = s.fromX;
-      s.y = s.fromY;
-      s.rot = s.fromRot;
       s.alpha = s.fromAlpha;
       s.t = 0;
       s.delay = rand(0, 0.08) + Math.min(0.18, (Math.hypot(s.cx - cx, s.cy - cy) / diag) * 0.2);
@@ -368,10 +442,16 @@
     for (const f of flashes) f.age += dt;
     flashes = flashes.filter(f => f.age < 0.6);
 
+    if (repeller.active) {
+      repeller.power = Math.max(0, repeller.power - dt * 1.2);
+      if (repeller.power <= 0) repeller.active = false;
+    }
+
     for (const s of shards) {
       if (s.state === 'air') {
         s.life += dt;
         s.vy += 170 * dt;
+        if (repeller.active) repeller.apply(s, dt);
         s.x += s.vx * dt;
         s.y += s.vy * dt;
         s.rot += s.vr * dt;
@@ -382,30 +462,13 @@
         if (s.life > 1.1) s.alpha = Math.max(0, s.alpha - dt * 0.45);
       } else if (s.state === 'return') {
         s.t += dt;
-        const p = Math.max(0, Math.min(1, (s.t - s.delay) / 0.78));
-        const e = p < 0.5
-          ? 4 * p * p * p
-          : 1 - Math.pow(-2 * p + 2, 3) / 2;
-
-        s.x = s.fromX + (s.cx - s.fromX) * e;
-        s.y = s.fromY + (s.cy - s.fromY) * e;
-        s.rot = s.fromRot * (1 - e);
-        s.alpha = s.fromAlpha + (1 - s.fromAlpha) * e;
-        s.vx = 0;
-        s.vy = 0;
-        s.vr = 0;
+        if (s.t >= s.delay) attractor.apply(s, dt);
       }
     }
 
     if (mode === 'return') {
       const stillMoving = shards.some(s => s.state === 'return');
       if (!stillMoving) {
-        for (const s of shards) {
-          s.x = s.cx;
-          s.y = s.cy;
-          s.rot = 0;
-          s.alpha = 1;
-        }
         // 다시 합쳐진 유리에 금이 남아 있었다면 그 금을 다시 그린다
         for (const cl of crackLines) cl.age = 0;
         mode = crackLines.length ? 'cracked' : 'intact';
