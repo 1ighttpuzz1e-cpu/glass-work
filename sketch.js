@@ -8,7 +8,6 @@
   let crackLines = [];
   let flashes = [];
   let confetti = [];
-  let washes = []; // 스테인드글라스 수채화 번짐
   let shake = 0;
   let stained = false; // false: 빈 유리, true: 스테인드글라스
   let mode = 'intact'; // intact | cracked | air
@@ -217,7 +216,6 @@
     shake = 0;
     airElapsed = 0;
     resetTimer = 0;
-    washes = [];
     repeller.active = false;
     repeller.power = 0;
     repeller.soft = false;
@@ -481,10 +479,6 @@
     // 중심의 척력점(repeller)이 모든 파편을 사방으로 밀어낸다
     repeller.trigger(cx, cy, shards);
 
-    // 스테인드글라스는 수채화처럼 번지는 워시와 함께 천천히 퍼진다
-    washes = [];
-    if (stained) spawnWashes(cx, cy);
-
     // 유리와 함께 흩날리는 컨페티
     spawnConfetti(cx, cy);
   }
@@ -530,110 +524,6 @@
         sway: rand(40, 130)
       });
     }
-  }
-
-  /* ---------- 스테인드글라스: 수채화 번짐 ---------- */
-
-  // 파편들의 방향별 색을 모아, 중심에서 바깥으로 물감이 스며들 듯 퍼지는 워시를 만든다
-  function spawnWashes(cx, cy) {
-    washes = [];
-    const sectors = 14;
-    const acc = Array.from({ length: sectors }, () => ({ r: 0, g: 0, b: 0, n: 0 }));
-
-    for (const s of shards) {
-      const ang = Math.atan2(s.cy - cy, s.cx - cx);
-      const idx = Math.floor(((ang + Math.PI) / TWO_PI) * sectors) % sectors;
-      const c = s.color;
-      acc[idx].r += c[0]; acc[idx].g += c[1]; acc[idx].b += c[2]; acc[idx].n++;
-    }
-
-    const span = Math.min(pane.w, pane.h);
-    for (let i = 0; i < sectors; i++) {
-      const a = acc[i];
-      if (!a.n) continue;
-
-      const ang = ((i + 0.5) / sectors) * TWO_PI - Math.PI + rand(-0.14, 0.14);
-      const dist = rand(0.16, 0.34) * span;
-      const rr = Math.min(255, Math.round(a.r / a.n) + 26);
-      const gg = Math.min(255, Math.round(a.g / a.n) + 22);
-      const bb = Math.min(255, Math.round(a.b / a.n) + 14);
-
-      washes.push({
-        x: cx + Math.cos(ang) * dist * 0.18,
-        y: cy + Math.sin(ang) * dist * 0.18,
-        vx: Math.cos(ang) * dist * 0.72,
-        vy: Math.sin(ang) * dist * 0.72,
-        r0: span * rand(0.05, 0.1),
-        grow: span * rand(0.3, 0.48),
-        color: [rr, gg, bb],
-        alpha: rand(0.15, 0.26),
-        age: 0,
-        life: rand(3.6, 4.8),
-        seed: rand(0, TWO_PI)
-      });
-    }
-  }
-
-  function updateWashes(dt) {
-    for (let i = washes.length - 1; i >= 0; i--) {
-      const w = washes[i];
-      w.age += dt;
-      if (w.age >= w.life) {
-        washes.splice(i, 1);
-        continue;
-      }
-      w.x += w.vx * dt;
-      w.y += w.vy * dt;
-      const damp = Math.pow(0.9972, dt * 60);
-      w.vx *= damp;
-      w.vy *= damp;
-    }
-  }
-
-  function drawWashes() {
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-
-    for (const w of washes) {
-      const t = w.age / w.life;
-      const spread = 1 - Math.pow(1 - t, 2.2);
-      const radius = w.r0 + w.grow * spread;
-      const fadeIn = Math.min(1, w.age / 0.55);
-      const fadeOut = t < 0.5 ? 1 : Math.max(0, 1 - (t - 0.5) / 0.5);
-      const alpha = w.alpha * fadeIn * fadeOut * fadeOut;
-      if (alpha <= 0.004) continue;
-
-      const [r, g, b] = w.color;
-      const wx = w.x + Math.sin(w.age * 0.7 + w.seed) * radius * 0.12;
-      const wy = w.y + Math.cos(w.age * 0.6 + w.seed * 1.4) * radius * 0.12;
-
-      // 여러 겹의 물감 방울이 서로 번지며 물결치는 가장자리를 만든다
-      for (let k = 0; k < 3; k++) {
-        const a = w.seed + k * 2.15 + w.age * (0.16 + k * 0.04);
-        const lx = wx + Math.cos(a) * radius * (0.28 + 0.1 * k);
-        const ly = wy + Math.sin(a) * radius * (0.28 + 0.1 * k);
-        const lr = radius * (0.62 + 0.13 * k);
-
-        ctx.save();
-        ctx.translate(lx, ly);
-        ctx.rotate(a * 0.55 + k);
-        ctx.scale(1.14 - k * 0.06, 0.84 + k * 0.05);
-
-        const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, lr);
-        grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${(alpha * 0.52).toFixed(3)})`);
-        grad.addColorStop(0.58, `rgba(${r}, ${g}, ${b}, ${(alpha * 0.3).toFixed(3)})`);
-        // 물감이 가장자리에 고이는 느낌의 은은한 테두리
-        grad.addColorStop(0.84, `rgba(${r}, ${g}, ${b}, ${(alpha * 0.6).toFixed(3)})`);
-        grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(0, 0, lr, 0, TWO_PI);
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-
-    ctx.restore();
   }
 
   function updateConfetti(dt) {
@@ -725,7 +615,6 @@
     }
 
     updateConfetti(dt);
-    updateWashes(dt);
 
     for (const s of shards) {
       if (s.state === 'air') {
@@ -747,8 +636,8 @@
           s.vx *= Math.pow(0.988, dt * 60);
           s.vr *= Math.pow(0.994, dt * 60);
 
-          // 물감이 스며들 듯 천천히 옅어짐
-          if (s.life > 1.5) s.alpha = Math.max(0, s.alpha - dt * 0.32);
+          // 형태가 풀려 물감처럼 번지며 천천히 옅어짐
+          if (s.life > 1.9) s.alpha = Math.max(0, s.alpha - dt * 0.34);
         } else {
           s.vy += 170 * dt;
           if (repeller.active) repeller.apply(s, dt);
@@ -807,7 +696,6 @@
 
     const paneVisible = mode === 'intact' || mode === 'cracked';
     if (paneVisible) drawPaneGlow();
-    if (washes.length) drawWashes();
     drawFixedShards();
 
     for (const s of shards) {
@@ -929,8 +817,130 @@
     ctx.restore();
   }
 
+  /* ---------- 스테인드글라스: 파편이 형태를 잃고 수채화처럼 번짐 ---------- */
+
+  const smoothstep = (x) => {
+    x = Math.max(0, Math.min(1, x));
+    return x * x * (3 - 2 * x);
+  };
+
+  // 둥글기를 round(0=각진 다각형, 1=부드러운 유기적 형태)로 조절해 경로를 그린다
+  function traceBlobPath(pts, round, scale) {
+    const n = pts.length;
+    if (round <= 0.02) {
+      ctx.moveTo(pts[0].x * scale, pts[0].y * scale);
+      for (let i = 1; i < n; i++) ctx.lineTo(pts[i].x * scale, pts[i].y * scale);
+      ctx.closePath();
+      return;
+    }
+
+    const r = Math.min(0.48, round * 0.48);
+    const p0 = pts[0], prev0 = pts[n - 1];
+    ctx.moveTo(
+      (prev0.x + (p0.x - prev0.x) * (1 - r)) * scale,
+      (prev0.y + (p0.y - prev0.y) * (1 - r)) * scale
+    );
+
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], next = pts[(i + 1) % n];
+      const outX = (p.x + (next.x - p.x) * r) * scale;
+      const outY = (p.y + (next.y - p.y) * r) * scale;
+      ctx.quadraticCurveTo(p.x * scale, p.y * scale, outX, outY);
+
+      if (i < n - 1) {
+        const inX = (p.x + (next.x - p.x) * (1 - r)) * scale;
+        const inY = (p.y + (next.y - p.y) * (1 - r)) * scale;
+        ctx.lineTo(inX, inY);
+      }
+    }
+    ctx.closePath();
+  }
+
+  // 파편의 꼭짓점들을 물결치는 둥근 물감 방울 쪽으로 서서히 변형시킨다
+  function meltedShardPts(s, m) {
+    const loc = s.local;
+    const n = loc.length;
+    const pts = new Array(n);
+
+    let avg = 0;
+    for (let i = 0; i < n; i++) avg += Math.hypot(loc[i].x, loc[i].y);
+    avg /= n;
+
+    for (let i = 0; i < n; i++) {
+      const p = loc[i];
+      if (m <= 0.001) { pts[i] = { x: p.x, y: p.y }; continue; }
+
+      const ang = Math.atan2(p.y, p.x);
+      const wob = Math.sin(s.seed * 13.7 + i * 2.3 + s.life * 1.6);
+      const targetR = avg * (0.86 + 0.26 * wob) * (1 + 0.16 * m);
+      const targetAng = ang + 0.3 * Math.sin(s.seed * 9.1 + s.life * 1.05 + i * 1.7);
+      const tx = Math.cos(targetAng) * targetR;
+      const ty = Math.sin(targetAng) * targetR;
+
+      pts[i] = { x: p.x + (tx - p.x) * m, y: p.y + (ty - p.y) * m };
+    }
+    return pts;
+  }
+
+  function drawMeltingShard(s) {
+    // m: 0 = 날카로운 파편, 1 = 완전히 풀려 번진 물감
+    const m = smoothstep((s.life - 0.55) / 2.5);
+    const pts = meltedShardPts(s, m);
+    const [r, g, b] = s.color;
+
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(s.rot);
+    ctx.globalAlpha = s.alpha;
+
+    // 1) 형태가 풀릴수록 파편의 색이 바깥으로 번지는 물감 후광
+    if (m > 0.02) {
+      const bleed = m * m;
+
+      ctx.beginPath();
+      traceBlobPath(pts, 1, 1 + 0.95 * m + 0.3 * bleed);
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(0.1 * bleed + 0.05 * m).toFixed(3)})`;
+      ctx.fill();
+
+      ctx.beginPath();
+      traceBlobPath(pts, 1, 1 + 0.45 * m + 0.1 * bleed);
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(0.14 * bleed + 0.05 * m).toFixed(3)})`;
+      ctx.fill();
+    }
+
+    // 2) 코어: 각진 형태가 점점 둥글고 물결치는 물감 덩어리로 녹아내림
+    ctx.beginPath();
+    traceBlobPath(pts, m, 1);
+    const coreA = (0.58 + 0.16 * s.seed) * (1 - 0.5 * m);
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${coreA.toFixed(3)})`;
+    ctx.fill();
+
+    // 3) 금빛 프레임과 하이라이트는 형태가 풀리면서 사라짐
+    const sharp = Math.max(0, 1 - m * 2.2);
+    if (sharp > 0.01) {
+      ctx.strokeStyle = `rgba(255, 216, 138, ${(0.92 * sharp).toFixed(3)})`;
+      ctx.lineWidth = 1.15;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(s.hi[0].x, s.hi[0].y);
+      ctx.lineTo(s.hi[1].x, s.hi[1].y);
+      ctx.strokeStyle = `rgba(255, 245, 214, ${(0.68 * sharp).toFixed(3)})`;
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   function drawShard(s) {
     if (s.alpha <= 0.01) return;
+
+    // 스테인드글라스가 흩날릴 때: 파편 자체가 형태를 잃고 물감처럼 번진다
+    if (stained && s.state === 'air') {
+      drawMeltingShard(s);
+      return;
+    }
 
     ctx.save();
     ctx.translate(s.x, s.y);
