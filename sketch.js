@@ -602,22 +602,29 @@
 
   function spawnFireflyFrom(s) {
     const [r, g, b] = s.color;
-    const warm = 0.55;
-    const cr = Math.min(255, Math.round(r * (1 - warm) + 255 * warm));
-    const cg = Math.min(255, Math.round(g * (1 - warm) + 228 * warm));
-    const cb = Math.min(255, Math.round(b * (1 - warm) + 132 * warm));
+    // 물감 색을 거의 유지한 채 살짝만 따뜻하게 (파편 색에 맞춘 반딧불이)
+    const warm = 0.2;
+    const cr = Math.min(255, Math.round((r * (1 - warm) + 255 * warm) * 1.06));
+    const cg = Math.min(255, Math.round((g * (1 - warm) + 226 * warm) * 1.06));
+    const cb = Math.min(255, Math.round((b * (1 - warm) + 138 * warm) * 1.06));
 
     const baseAng = Math.atan2(s.vy, s.vx) + rand(-0.7, 0.7);
     const speed = rand(24, 68);
+    const formDur = rand(0.55, 0.85);
+    const flight = rand(2.0, 2.9);
 
     fireflies.push({
-      x: s.x + rand(-5, 5),
-      y: s.y + rand(-5, 5),
-      vx: Math.cos(baseAng) * speed + rand(-8, 8),
-      vy: Math.sin(baseAng) * speed - rand(8, 26),
+      src: s,
+      x: s.x,
+      y: s.y,
+      vx: 0, vy: 0,
+      tvx: Math.cos(baseAng) * speed + rand(-8, 8),
+      tvy: Math.sin(baseAng) * speed - rand(8, 26),
+      launched: false,
       color: [cr, cg, cb],
       age: 0,
-      life: rand(2.1, 3.3),
+      formDur,
+      life: formDur + flight,
       size: rand(1.5, 2.9),
       seed: rand(0, TWO_PI),
       flicker: rand(5, 9),
@@ -632,6 +639,23 @@
       if (f.age >= f.life) {
         fireflies.splice(i, 1);
         continue;
+      }
+
+      if (f.age < f.formDur) {
+        // 물감 덩어리 안에서 빛이 서서히 응축되는 단계: 아직 덩어리 곁에 머문다
+        const src = f.src;
+        const pull = Math.min(1, dt * 7);
+        const wobX = Math.sin(f.age * 5.2 + f.seed) * 3.5;
+        const wobY = Math.cos(f.age * 4.6 + f.seed * 1.3) * 3.5;
+        f.x += (src.x + wobX - f.x) * pull;
+        f.y += (src.y + wobY - f.y) * pull;
+        continue;
+      }
+
+      if (!f.launched) {
+        f.launched = true;
+        f.vx = f.tvx;
+        f.vy = f.tvy;
       }
 
       // 나풀거리며 살짝 위로 떠오르는 비행
@@ -650,45 +674,51 @@
     ctx.globalCompositeOperation = 'lighter';
 
     for (const f of fireflies) {
+      const form = Math.min(1, f.age / f.formDur);
+      const fe = smoothstep(form); // 0: 물감 번짐, 1: 응축된 빛
       const t = f.age / f.life;
-      const env = Math.min(1, f.age / 0.35) *
-        (t < 0.62 ? 1 : Math.max(0, 1 - (t - 0.62) / 0.38));
+      const outEnv = t < 0.68 ? 1 : Math.max(0, 1 - (t - 0.68) / 0.32);
       const twinkle = 0.55 + 0.45 * Math.sin(f.age * f.flicker + f.seed);
-      const a = env * twinkle;
-      if (a <= 0.02) continue;
+      if (outEnv <= 0.01) continue;
 
       const [r, g, b] = f.color;
       const sp = Math.hypot(f.vx, f.vy) || 1;
       const tx = f.vx / sp, ty = f.vy / sp;
 
-      // 꼬리: 날아간 자리에 남는 잔광
-      for (let k = 4; k >= 1; k--) {
-        const d = k * (5 + sp * 0.055);
-        const px = f.x - tx * d + Math.sin(f.age * 6 + f.seed + k) * 1.6;
-        const py = f.y - ty * d + Math.cos(f.age * 5 + f.seed * 1.3 + k) * 1.6;
-        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(a * 0.22 * (1 - k / 5)).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(px, py, f.size * (1 - k * 0.14), 0, TWO_PI);
-        ctx.fill();
+      // 꼬리: 완전히 날아오른 뒤부터 남는 잔광
+      const tailAmt = Math.max(0, Math.min(1, (f.age - f.formDur * 0.65) / 0.45));
+      if (tailAmt > 0.01) {
+        for (let k = 4; k >= 1; k--) {
+          const d = k * (5 + sp * 0.055) * tailAmt;
+          const px = f.x - tx * d + Math.sin(f.age * 6 + f.seed + k) * 1.6;
+          const py = f.y - ty * d + Math.cos(f.age * 5 + f.seed * 1.3 + k) * 1.6;
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(outEnv * tailAmt * twinkle * 0.2 * (1 - k / 5)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, f.size * (1 - k * 0.14), 0, TWO_PI);
+          ctx.fill();
+        }
       }
 
-      // 발광 후광
-      const R = f.size * (5 + 2.5 * twinkle);
+      // 물감 번짐(넓고 흐릿함) → 반딧불이 후광(작고 밝음)으로 서서히 응축
+      const R = f.size * (10 - 5.2 * fe + 2.5 * twinkle * fe);
+      const glowA = outEnv * (0.32 + 0.68 * fe) * (form < 1 ? 0.55 + 0.45 * twinkle : twinkle);
       const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, R);
-      grad.addColorStop(0, `rgba(255, 250, 220, ${(0.95 * a).toFixed(3)})`);
-      grad.addColorStop(0.22, `rgba(${r}, ${g}, ${b}, ${(0.75 * a).toFixed(3)})`);
-      grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(0.22 * a).toFixed(3)})`);
+      grad.addColorStop(0, `rgba(255, 250, 226, ${(0.95 * glowA * fe).toFixed(3)})`);
+      grad.addColorStop(0.16 + 0.08 * (1 - fe), `rgba(${r}, ${g}, ${b}, ${(glowA * (0.72 - 0.18 * fe)).toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(glowA * 0.22).toFixed(3)})`);
       grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(f.x, f.y, R, 0, TWO_PI);
       ctx.fill();
 
-      // 밝은 심지
-      ctx.fillStyle = `rgba(255, 252, 232, ${(0.9 * a).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, f.size * 0.62, 0, TWO_PI);
-      ctx.fill();
+      // 밝은 심지 (형성되면서 점점 또렷해짐)
+      if (fe > 0.04) {
+        ctx.fillStyle = `rgba(255, 252, 232, ${(0.92 * outEnv * fe * twinkle).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.size * (0.25 + 0.4 * fe), 0, TWO_PI);
+        ctx.fill();
+      }
     }
 
     ctx.restore();
@@ -756,10 +786,11 @@
 
           // 형태가 풀려 물감처럼 번지며 천천히 옅어지다, 반딧불이로 이어지며 빠르게 사라짐
           if (s.life > 1.9) {
-            const fadeRate = s.life > 2.5 ? 1.25 : 0.34;
+            const fadeRate = s.life > 2.2 ? 0.95 : 0.34;
             s.alpha = Math.max(0, s.alpha - dt * fadeRate);
           }
-          if (s.emitFirefly && !s.fireflyBorn && s.life >= 2.55) {
+          // 물감이 충분히 풀린 뒤부터 자기 색의 반딧불이가 서서히 응축된다
+          if (s.emitFirefly && !s.fireflyBorn && s.life >= 2.1) {
             s.fireflyBorn = true;
             spawnFireflyFrom(s);
           }
