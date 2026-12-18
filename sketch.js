@@ -251,14 +251,13 @@
     if (mode !== 'cracked') {
       shards = [makeShard(panePoly())];
     }
-    if (crackLines.length > 30) {
-      shards = [makeShard(panePoly())];
-      crackLines = [];
-    }
 
     mode = 'cracked';
     shake = Math.max(shake, 12);
     flashes.push({ x: cx, y: cy, age: 0 });
+
+    // 과도하게 조각이 많아지면 렌더링 보호를 위해 여기서 멈춤
+    if (shards.length > 2600 || crackLines.length > 160) return;
 
     const lines = [];
     const span = Math.min(pane.w, pane.h);
@@ -315,14 +314,20 @@
     for (const s of shards) {
       const dx = s.x - cx;
       const dy = s.y - cy;
-      const d = Math.hypot(dx, dy) || 1;
+      const d = Math.hypot(dx, dy);
+
+      // 중심에서 바깥으로 퍼지되, 방향을 크게 흔들어 사방으로 중구난방 흩어지게
+      const base = d > 14
+        ? Math.atan2(dy, dx) + rand(-0.95, 0.95)
+        : rand(0, TWO_PI);
+      const speed = rand(240, 940) * (0.75 + 0.5 * s.seed);
 
       s.state = 'air';
       s.life = 0;
       s.alpha = 1;
-      s.vx = (dx / d) * rand(60, 340) + rand(-120, 120);
-      s.vy = -rand(420, 860) + (dy / d) * 60;
-      s.vr = rand(-11, 11);
+      s.vx = Math.cos(base) * speed + rand(-140, 140);
+      s.vy = Math.sin(base) * speed + rand(-140, 140);
+      s.vr = rand(-14, 14);
     }
   }
 
@@ -339,7 +344,7 @@
       if (s.state !== 'air') continue;
 
       s.life += dt;
-      s.vy += 320 * dt;
+      s.vy += 170 * dt;
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.rot += s.vr * dt;
