@@ -13,6 +13,7 @@
   let gatherReady = false; // 0으로 수렴을 시작한 뒤 ↑ 불꽃놀이를 허용
   let upQueued = false; // 수렴 중 ↑를 누르면 모양 완성 후 다중 불꽃놀이 예약
   let lastShapeIndex = -1; // 0키 수렴 모양이 연속으로 겹치지 않게
+  let lastTextIndex = -1; // ↓키 수렴 글씨가 연속으로 겹치지 않게
   let finaleQueue = []; // ↑로 예약된 무작위 다중 불꽃들
   let fireworks = []; // 수렴 후 터지는 불꽃놀이
   let stained = false; // false: 빈 유리, true: 스테인드글라스
@@ -760,6 +761,35 @@
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
+    // 글씨 수렴: 반딧불이가 앉을 글자 윤곽을 은은한 금빛으로 함께 밝힌다
+    if (gather && gather.text && gather.textLayout) {
+      const lay = gather.textLayout;
+      const progress = gather.phase === 'formed'
+        ? 1
+        : Math.min(1, gather.absorbed / Math.max(1, gather.points.length));
+      const fadeIn = Math.min(1, gather.t / 0.45);
+      const lit = gather.phase === 'formed' ? 1 : 0.35 + 0.65 * progress;
+      ctx.save();
+      ctx.font = lay.font;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = `rgba(255, 206, 122, ${(0.8 * lit * fadeIn).toFixed(3)})`;
+      ctx.shadowBlur = lay.fontPx * 0.32;
+      const grad = ctx.createLinearGradient(0, gather.y - lay.fontPx, 0, gather.y + lay.fontPx);
+      grad.addColorStop(0, `rgba(255, 249, 228, ${(0.16 * lit * fadeIn).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(255, 214, 142, ${(0.16 * lit * fadeIn).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = `rgba(255, 241, 204, ${(0.34 * lit * fadeIn).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1, lay.fontPx * 0.02);
+      for (const line of lay.lines) {
+        const y = gather.y + line.dy;
+        ctx.fillText(line.text, gather.x, y);
+        ctx.strokeText(line.text, gather.x, y);
+      }
+      ctx.restore();
+    }
+
     // 모양이 만들어지는 동안에만: 수렴점의 빛이 점점 옅어지며 사라진다 (완성된 모양을 가리지 않게)
     if (gather && gather.phase === 'forming') {
       const progress = Math.min(1, gather.absorbed / Math.max(1, gather.points.length));
@@ -797,14 +827,16 @@
       const [r, g, b] = f.color;
       const sp = Math.hypot(f.vx, f.vy) || 1;
       const tx = f.vx / sp, ty = f.vy / sp;
+      const textGather = !!(gather && gather.text);
 
       // 꼬리: 완전히 날아오른 뒤부터 남는 잔광
       const tailAmt = gather
         ? (gather.phase === 'formed' ? 0.5 : 1)
         : Math.max(0, Math.min(1, (f.age - f.formDur * 0.65) / 0.45));
       if (tailAmt > 0.01) {
+        const tailK = textGather ? 0.32 : 1;
         for (let k = 4; k >= 1; k--) {
-          const d = k * (5 + sp * 0.055) * tailAmt;
+          const d = k * (5 + sp * 0.055) * tailAmt * tailK;
           const px = f.x - tx * d + Math.sin(f.age * 6 + f.seed + k) * 1.6;
           const py = f.y - ty * d + Math.cos(f.age * 5 + f.seed * 1.3 + k) * 1.6;
           ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(outEnv * tailAmt * twinkle * 0.2 * (1 - k / 5)).toFixed(3)})`;
@@ -815,7 +847,10 @@
       }
 
       // 물감 번짐(넓고 흐릿함) → 반딧불이 후광(작고 밝음)으로 서서히 응축
-      const R = f.size * (10 - 5.2 * fe + 2.5 * twinkle * fe);
+      // 글씨 수렴 때는 후광을 작게 유지해 점 하나하나가 글자 획을 이루도록 한다
+      const R = textGather
+        ? f.size * (4.3 - 1.5 * fe + 0.7 * twinkle * fe)
+        : f.size * (10 - 5.2 * fe + 2.5 * twinkle * fe);
       const glowA = outEnv * (0.32 + 0.68 * fe) * (form < 1 ? 0.55 + 0.45 * twinkle : twinkle);
       const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, R);
       grad.addColorStop(0, `rgba(255, 250, 226, ${(0.95 * glowA * fe).toFixed(3)})`);
@@ -831,7 +866,8 @@
       if (fe > 0.04) {
         ctx.fillStyle = `rgba(255, 252, 232, ${(0.92 * outEnv * fe * twinkle).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(f.x, f.y, f.size * (0.25 + 0.4 * fe), 0, TWO_PI);
+        const coreR = textGather ? 0.56 + 0.5 * fe : 0.25 + 0.4 * fe;
+        ctx.arc(f.x, f.y, f.size * coreR, 0, TWO_PI);
         ctx.fill();
       }
     }
@@ -841,7 +877,7 @@
 
   /* ---------- 0키: 반딧불이를 랜덤 모양으로 모아 불꽃놀이로 터뜨린다 ---------- */
 
-  function startGather() {
+  function startGather(kind = 'shape') {
     // 흩뿌려져 있는 상태(air)에서만, 그리고 스테인드글라스 반딧불이가 있을 때만
     if (mode !== 'air' || !stained || gather) return;
 
@@ -854,7 +890,28 @@
     const cx = pane.x + pane.w / 2;
     const cy = pane.y + pane.h * 0.47;
     const expected = Math.max(1, fireflies.length + pending);
-    const shape = buildGatherShape(expected, cx, cy);
+
+    let shapeName;
+    let chosenText = null;
+    let textLayout = null;
+    let points;
+    if (kind === 'text') {
+      // ↓: 문구 셋 중 하나를 무작위로 고른다 (바로 전에 나온 문구는 피한다)
+      let idx;
+      do {
+        idx = Math.floor(Math.random() * GATHER_TEXTS.length);
+      } while (GATHER_TEXTS.length > 1 && idx === lastTextIndex);
+      lastTextIndex = idx;
+      chosenText = GATHER_TEXTS[idx];
+      shapeName = 'text';
+      const built = buildGatherText(expected, chosenText, cx, cy);
+      points = built.points;
+      textLayout = built.layout;
+    } else {
+      const shape = buildGatherShape(expected, cx, cy);
+      shapeName = shape.name;
+      points = shape.points;
+    }
 
     gather = {
       x: cx,
@@ -865,8 +922,10 @@
       absorbed: 0,
       colors: [],
       nextSlot: 0,
-      shape: shape.name,
-      points: shape.points
+      shape: shapeName,
+      text: chosenText,
+      textLayout,
+      points
     };
     gatherReady = true; // 이제 ↑로 무작위 다중 불꽃놀이를 터뜨릴 수 있다
     upQueued = false;
@@ -1344,6 +1403,141 @@
       p.y = cy + p.y * R;
     }
     return { name: SHAPES[idx].name, points: pts };
+  }
+
+  /* ---------- ↓키: 반딧불이가 만들어내는 글씨 문구 ---------- */
+
+  const GATHER_TEXTS = [
+    '2027 HAPPY NEW YEAR!',
+    '2학기 종강!',
+    '교수님 감사합니다!'
+  ];
+
+  // 긴 문구는 가운데 공백에서 두 줄로 나눠 반딧불이 점 밀도를 높인다
+  function splitGatherText(text) {
+    if (text.length <= 9) return [text];
+    let cut = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] !== ' ') continue;
+      const dist = Math.abs(i - text.length / 2);
+      if (dist < bestDist) { bestDist = dist; cut = i; }
+    }
+    if (cut < 0) return [text];
+    return [text.slice(0, cut), text.slice(cut + 1)];
+  }
+
+  // 글씨를 실제로 그려 잉크 픽셀을 뽑은 뒤, n개 점이 글자 전체에 고르게 퍼지도록 배치한다
+  function buildGatherText(n, text, cx, cy) {
+    const lines = splitGatherText(text);
+    const maxW = Math.max(120, pane.w * 0.88);
+    const maxH = Math.max(90, pane.h * 0.46);
+    const fontFamily = '"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Helvetica Neue", Arial, sans-serif';
+    const weight = 700;
+
+    const off = document.createElement('canvas');
+    const octx = off.getContext('2d', { willReadFrequently: true });
+
+    // 기준 크기에서 문구 비율을 잰 뒤, 판 안에 꽉 차게 확대/축소한다
+    const BASE = 100;
+    const LINE = BASE * 1.2;
+    const GAP = BASE * 0.08;
+    const refH = lines.length * LINE + (lines.length - 1) * GAP;
+    octx.font = `${weight} ${BASE}px ${fontFamily}`;
+    let refW = 1;
+    for (const line of lines) refW = Math.max(refW, octx.measureText(line).width);
+
+    const scale = Math.min(maxW / refW, maxH / refH);
+    const fontPx = BASE * scale;
+    const pad = 16;
+    off.width = Math.ceil(refW * scale) + pad * 2;
+    off.height = Math.ceil(refH * scale) + pad * 2;
+    octx.clearRect(0, 0, off.width, off.height);
+    const font = `${weight} ${fontPx}px ${fontFamily}`;
+    octx.font = font;
+    octx.textAlign = 'center';
+    octx.textBaseline = 'middle';
+    octx.fillStyle = '#fff';
+    const textLines = lines.map((line, i) => ({
+      text: line,
+      dy: pad + (i + 0.5) * LINE * scale + i * GAP * scale - off.height / 2
+    }));
+    for (const line of textLines) octx.fillText(line.text, off.width / 2, off.height / 2 + line.dy);
+
+    const { width: bw, height: bh } = off;
+    const layout = { font, fontPx, lines: textLines };
+    const data = octx.getImageData(0, 0, bw, bh).data;
+
+    // 후보 잉크 픽셀 수집 (해상도에 맞춰 촘촘히, 너무 많으면 성기게)
+    let step = Math.max(1, Math.round(Math.min(bw, bh) / 150));
+    let ink = [];
+    const collect = (s) => {
+      ink = [];
+      for (let y = 0; y < bh; y += s) {
+        for (let x = 0; x < bw; x += s) {
+          if (data[(y * bw + x) * 4 + 3] > 110) ink.push([x, y]);
+        }
+      }
+    };
+    collect(step);
+    if (ink.length < n) { step = 1; collect(1); }
+
+    let chosen = [];
+    if (!ink.length) {
+      // 안전장치: 글씨를 전혀 그릴 수 없는 환경이면 원형으로라도 모은다
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * TWO_PI;
+        chosen.push([Math.cos(a), Math.sin(a)]);
+      }
+      const R = Math.max(92, Math.min(W, H) * 0.205);
+      return {
+        points: chosen.map(([ux, uy]) => ({
+          x: cx + ux * R,
+          y: cy + uy * R
+        })),
+        layout: null
+      };
+    }
+
+    // 최원점 샘플링: 이미 고른 점들에서 가장 먼 잉크 픽셀을 차례로 선택 → 글자 전체에 고른 밀도
+    let firstIdx = Math.floor(Math.random() * ink.length);
+    const minD = new Float64Array(ink.length);
+    for (let i = 0; i < ink.length; i++) {
+      const dx = ink[i][0] - ink[firstIdx][0];
+      const dy = ink[i][1] - ink[firstIdx][1];
+      minD[i] = dx * dx + dy * dy;
+    }
+    chosen = [ink[firstIdx]];
+    let guard = 0;
+    while (chosen.length < n && guard < n) {
+      guard++;
+      let far = -1;
+      let farD = -1;
+      for (let i = 0; i < ink.length; i++) {
+        if (minD[i] > farD) { farD = minD[i]; far = i; }
+      }
+      if (far < 0) break;
+      const p = ink[far];
+      chosen.push(p);
+      minD[far] = -1;
+      for (let i = 0; i < ink.length; i++) {
+        if (minD[i] < 0) continue;
+        const dx = ink[i][0] - p[0];
+        const dy = ink[i][1] - p[1];
+        const d = dx * dx + dy * dy;
+        if (d < minD[i]) minD[i] = d;
+      }
+    }
+    while (chosen.length < n) chosen.push(ink[Math.floor(Math.random() * ink.length)]);
+
+    // 글씨 블록의 중심을 수렴점에 맞춘다 (아래 그려지는 글자 윤곽과 같은 좌표계)
+    return {
+      points: chosen.map(([x, y]) => ({
+        x: cx + x - bw / 2 + rand(-1.4, 1.4),
+        y: cy + y - bh / 2 + rand(-1.4, 1.4)
+      })),
+      layout
+    };
   }
 
   function queueFinale() {
@@ -2045,6 +2239,13 @@
       e.preventDefault();
       // 흩뿌려진 상태일 때만 반딧불이를 하나로 모은다
       startGather();
+      return;
+    }
+
+    if (e.code === 'ArrowDown') {
+      e.preventDefault();
+      // ↓: 반딧불이를 랜덤 글씨 문구로 모은다
+      startGather('text');
       return;
     }
 
