@@ -306,9 +306,9 @@
     const cy = pane.y + pane.h / 2;
 
     mode = 'air';
-    crackLines = [];
     flashes = [];
     airElapsed = 0;
+    resetTimer = 0;
     shake = 20;
 
     for (const s of shards) {
@@ -331,6 +331,34 @@
     }
   }
 
+  /* ---------- 엔터: 흩어진 파편을 제자리로 모아 다시 한 장의 유리판으로 ---------- */
+
+  function startReassemble() {
+    if (mode !== 'air' && mode !== 'return') return;
+
+    mode = 'return';
+    resetTimer = 0;
+    shake = 0;
+
+    const cx = pane.x + pane.w / 2;
+    const cy = pane.y + pane.h / 2;
+    const diag = Math.max(pane.w, pane.h) || 1;
+
+    for (const s of shards) {
+      s.state = 'return';
+      s.fromX = s.x;
+      s.fromY = s.y;
+      s.fromRot = s.rot;
+      s.fromAlpha = Math.max(s.alpha, 0.25);
+      s.x = s.fromX;
+      s.y = s.fromY;
+      s.rot = s.fromRot;
+      s.alpha = s.fromAlpha;
+      s.t = 0;
+      s.delay = rand(0, 0.08) + Math.min(0.18, (Math.hypot(s.cx - cx, s.cy - cy) / diag) * 0.2);
+    }
+  }
+
   /* ---------- 업데이트 ---------- */
 
   function update(dt) {
@@ -341,18 +369,48 @@
     flashes = flashes.filter(f => f.age < 0.6);
 
     for (const s of shards) {
-      if (s.state !== 'air') continue;
+      if (s.state === 'air') {
+        s.life += dt;
+        s.vy += 170 * dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.rot += s.vr * dt;
 
-      s.life += dt;
-      s.vy += 170 * dt;
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
-      s.rot += s.vr * dt;
+        s.vx *= Math.pow(0.985, dt * 60);
+        s.vr *= Math.pow(0.995, dt * 60);
 
-      s.vx *= Math.pow(0.985, dt * 60);
-      s.vr *= Math.pow(0.995, dt * 60);
+        if (s.life > 1.1) s.alpha = Math.max(0, s.alpha - dt * 0.45);
+      } else if (s.state === 'return') {
+        s.t += dt;
+        const p = Math.max(0, Math.min(1, (s.t - s.delay) / 0.78));
+        const e = p < 0.5
+          ? 4 * p * p * p
+          : 1 - Math.pow(-2 * p + 2, 3) / 2;
 
-      if (s.life > 1.1) s.alpha = Math.max(0, s.alpha - dt * 0.45);
+        s.x = s.fromX + (s.cx - s.fromX) * e;
+        s.y = s.fromY + (s.cy - s.fromY) * e;
+        s.rot = s.fromRot * (1 - e);
+        s.alpha = s.fromAlpha + (1 - s.fromAlpha) * e;
+        s.vx = 0;
+        s.vy = 0;
+        s.vr = 0;
+      }
+    }
+
+    if (mode === 'return') {
+      const stillMoving = shards.some(s => s.state === 'return');
+      if (!stillMoving) {
+        for (const s of shards) {
+          s.x = s.cx;
+          s.y = s.cy;
+          s.rot = 0;
+          s.alpha = 1;
+        }
+        // 다시 합쳐진 유리에 금이 남아 있었다면 그 금을 다시 그린다
+        for (const cl of crackLines) cl.age = 0;
+        mode = crackLines.length ? 'cracked' : 'intact';
+        shake = 7;
+      }
     }
 
     if (mode === 'air') {
@@ -382,15 +440,18 @@
       ctx.translate(rand(-shake, shake) * 0.5, rand(-shake, shake) * 0.5);
     }
 
-    if (mode !== 'air') drawPaneGlow();
+    const paneVisible = mode === 'intact' || mode === 'cracked';
+    if (paneVisible) drawPaneGlow();
     drawFixedShards();
 
     for (const s of shards) {
       if (s.state !== 'fixed') drawShard(s);
     }
 
-    if (mode !== 'air') drawPaneOverlay();
-    if (crackLines.length || flashes.length) drawCracks();
+    if (paneVisible) {
+      drawPaneOverlay();
+      if (crackLines.length || flashes.length) drawCracks();
+    }
 
     ctx.restore();
   }
@@ -541,7 +602,7 @@
   window.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
 
-    if (mode === 'air') buildPane();
+    if (mode === 'air' || mode === 'return') buildPane();
 
     const { x, y, w, h } = pane;
     if (e.clientX < x || e.clientX > x + w ||
@@ -551,9 +612,22 @@
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.code !== 'Space') return;
-    e.preventDefault();
-    if (mode !== 'air') disperse();
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (mode !== 'air') disperse();
+      return;
+    }
+
+    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+      e.preventDefault();
+      startReassemble();
+      return;
+    }
+
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      buildPane();
+    }
   });
 
   let last = performance.now();
