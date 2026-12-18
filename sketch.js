@@ -15,7 +15,6 @@
   let lastShapeIndex = -1; // 0키 수렴 모양이 연속으로 겹치지 않게
   let finaleQueue = []; // ↑로 예약된 무작위 다중 불꽃들
   let fireworks = []; // 수렴 후 터지는 불꽃놀이
-  let shake = 0;
   let stained = false; // false: 빈 유리, true: 스테인드글라스
   let mode = 'intact'; // intact | cracked | air
   let airElapsed = 0;
@@ -82,6 +81,27 @@
 
       s.vx += Math.cos(ang) * acc * dt;
       s.vy += Math.sin(ang) * acc * dt;
+    },
+
+    // ↑ 불꽃놀이: 폭발 중심에서 불꽃 입자를 바깥으로 밀어내는 척력 설정
+    firework: {
+      pull: 4.2,     // reach에 비례하는 가속도 계수 (1/s²)
+      decay: 2.2,    // 시간에 따른 척력 세기 감소 (/s)
+      radiusK: 1.18  // 영향을 미치는 반경 = reach * radiusK
+    },
+
+    // 불꽃 입자 하나에 척력(바깥 방향 + 입자별 흩어짐 각도 + 거리 감쇠)을 적용한다
+    repelFirework(p, cx, cy, power, dt) {
+      const cfg = this.firework;
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      const d = Math.hypot(dx, dy);
+      const base = d > 2 ? Math.atan2(dy, dx) : p.ang;
+      const ang = base + p.spread;
+      const falloff = Math.max(0.12, 1 - d / (p.reach * cfg.radiusK));
+      const acc = p.reach * cfg.pull * p.boost * power * falloff;
+      p.vx += Math.cos(ang) * acc * dt;
+      p.vy += Math.sin(ang) * acc * dt;
     }
   };
 
@@ -250,7 +270,6 @@
     crackLines = [];
     flashes = [];
     confetti = [];
-    shake = 0;
     airElapsed = 0;
     resetTimer = 0;
     fireflies = [];
@@ -455,7 +474,6 @@
     }
 
     mode = 'cracked';
-    shake = Math.max(shake, 12);
     flashes.push({ x: cx, y: cy, age: 0 });
 
     // 과도하게 조각이 많아지면 렌더링 보호를 위해 여기서 멈춤
@@ -511,7 +529,6 @@
     flashes = [];
     airElapsed = 0;
     resetTimer = 0;
-    shake = 20;
 
     fireflies = [];
     gather = null;
@@ -853,7 +870,6 @@
     };
     gatherReady = true; // 이제 ↑로 무작위 다중 불꽃놀이를 터뜨릴 수 있다
     upQueued = false;
-    shake = Math.max(shake, 6);
   }
 
   function assignGatherSlot(f) {
@@ -932,13 +948,16 @@
       const gg = Math.min(255, Math.round(c[1] + (250 - c[1]) * whiten));
       const b = Math.min(255, Math.round(c[2] + (232 - c[2]) * whiten));
 
+      // 불꽃의 퍼짐은 repeller의 척력이 만든다: 중심에서 작은 초기 속도로 출발해
+      // repelFirework()가 바깥으로 밀어주고, power가 줄면 자연스럽게 감속한다
       const ang = rand(0, TWO_PI);
       const tier = Math.random();
-      let speed, size, life, drag, grav, twinkle, streak;
+      let boost, spread, size, life, drag, grav, twinkle, streak;
 
       if (tier < 0.56) {
         // 천천히 길게 뻗는 주 불꽃: 완만하게 감속하며 궤적이 또렷하게 보인다
-        speed = rand(0.45, 0.95) * reach;
+        boost = rand(0.82, 1.18);
+        spread = rand(-0.2, 0.2);
         size = rand(1.3, 2.7);
         life = rand(1.9, 2.8);
         drag = 0.986;
@@ -947,7 +966,8 @@
         streak = true;
       } else if (tier < 0.86) {
         // 안쪽에서 천천히 흩어지며 오래 깜빡이는 잔불
-        speed = rand(0.16, 0.46) * reach;
+        boost = rand(0.32, 0.62);
+        spread = rand(-0.42, 0.42);
         size = rand(1.0, 2.2);
         life = rand(2.0, 2.9);
         drag = 0.988;
@@ -956,7 +976,8 @@
         streak = false;
       } else {
         // 중심에서 아주 천천히 떠오르는 큰 불씨
-        speed = rand(0.04, 0.2) * reach;
+        boost = rand(0.1, 0.28);
+        spread = rand(-0.65, 0.65);
         size = rand(2.1, 3.8);
         life = rand(2.2, 3.0);
         drag = 0.99;
@@ -966,10 +987,15 @@
       }
       if (life > maxLife) maxLife = life;
 
+      const nudge = rand(0.02, 0.08) * reach * boost;
       particles.push({
         x: g.x, y: g.y,
-        vx: Math.cos(ang) * speed,
-        vy: Math.sin(ang) * speed - rand(0, 10),
+        vx: Math.cos(ang) * nudge,
+        vy: Math.sin(ang) * nudge,
+        ang,
+        spread,
+        reach,
+        boost,
         color: [r, gg, b],
         age: 0,
         life,
@@ -986,13 +1012,13 @@
       x: g.x, y: g.y,
       age: 0,
       life: maxLife + 0.12,
+      power: 1, // repeller 척력 세기 (시간에 따라 감소)
       flashR: reach * 1.5,
       ringR: reach * 1.08,
       ring2R: reach * 0.72,
       colors: srcColors,
       particles
     });
-    shake = Math.max(shake, opts.shakeAmt || 11);
   }
 
   /* ---------- ↑키: 0으로 모은 뒤 무작위 위치·다양한 색의 다중 불꽃놀이 ---------- */
@@ -1276,7 +1302,6 @@
       }
       // 아직 모으는 중이면 모양이 완성되는 즉시 터지도록 예약
       upQueued = true;
-      shake = Math.max(shake, 5);
       return;
     }
     launchFinale();
@@ -1299,7 +1324,6 @@
       });
       delay += rand(0.34, 0.62);
     }
-    shake = Math.max(shake, 5);
   }
 
   function updateFinaleQueue(dt) {
@@ -1315,13 +1339,13 @@
       burstFirework({ x: b.x, y: b.y, colors: [] }, {
         colors: b.colors,
         count: Math.round(72 + 38 * b.scale),
-        reach: b.reach,
-        shakeAmt: 3 + 4 * b.scale
+        reach: b.reach
       });
     }
   }
 
   function updateFireworks(dt) {
+    const decay = repeller.firework.decay;
     for (let i = fireworks.length - 1; i >= 0; i--) {
       const fw = fireworks[i];
       fw.age += dt;
@@ -1329,10 +1353,14 @@
         fireworks.splice(i, 1);
         continue;
       }
+      fw.power = Math.max(0, fw.power - dt * decay);
 
       for (const p of fw.particles) {
         if (p.age >= p.life) continue;
         p.age += dt;
+        // 불꽃의 바깥 방향 가속은 repeller의 척력이 담당한다
+        repeller.repelFirework(p, fw.x, fw.y, fw.power, dt);
+
         const drag = Math.pow(p.drag, dt * 60);
         p.vx *= drag;
         p.vy *= drag;
@@ -1442,7 +1470,6 @@
 
     mode = 'return';
     resetTimer = 0;
-    shake = 0;
     fireflies = [];
     gather = null;
     gatherReady = false;
@@ -1466,8 +1493,6 @@
   /* ---------- 업데이트 ---------- */
 
   function update(dt) {
-    if (shake > 0) shake = Math.max(0, shake - dt * 46);
-
     for (const cl of crackLines) cl.age += dt;
     for (const f of flashes) f.age += dt;
     flashes = flashes.filter(f => f.age < 0.6);
@@ -1538,7 +1563,6 @@
         // 다시 합쳐진 유리에 금이 남아 있었다면 그 금을 다시 그린다
         for (const cl of crackLines) cl.age = 0;
         mode = crackLines.length ? 'cracked' : 'intact';
-        shake = 7;
       }
     }
 
@@ -1567,9 +1591,6 @@
     ctx.fillRect(0, 0, W, H);
 
     ctx.save();
-    if (shake > 0.2) {
-      ctx.translate(rand(-shake, shake) * 0.5, rand(-shake, shake) * 0.5);
-    }
 
     const paneVisible = mode === 'intact' || mode === 'cracked';
     if (paneVisible) drawPaneGlow();
@@ -1960,7 +1981,6 @@
       e.preventDefault();
       stained = true;
       recolorShards();
-      shake = Math.max(shake, 5);
       return;
     }
 
