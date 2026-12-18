@@ -731,16 +731,16 @@
       ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.66)`;
       ctx.fill();
 
-      // 납선(리드)처럼 아주 얇고 어두운 경계
-      ctx.strokeStyle = 'rgba(6, 10, 18, 0.45)';
-      ctx.lineWidth = 0.8;
+      // 납선(리드) 대신 스테인드글라스의 골드 프레임
+      ctx.strokeStyle = 'rgba(232, 192, 112, 0.8)';
+      ctx.lineWidth = 1;
       ctx.stroke();
 
       // 유리 면의 은은한 하이라이트
       ctx.beginPath();
       ctx.moveTo(s.cx + s.hi[0].x, s.cy + s.hi[0].y);
       ctx.lineTo(s.cx + s.hi[1].x, s.cy + s.hi[1].y);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.strokeStyle = 'rgba(255, 245, 220, 0.24)';
       ctx.lineWidth = 0.9;
       ctx.stroke();
     }
@@ -751,11 +751,11 @@
     ctx.save();
 
     ctx.strokeStyle = stained
-      ? 'rgba(255, 240, 218, 0.58)'
+      ? 'rgba(255, 214, 130, 0.68)'
       : 'rgba(205, 235, 255, 0.55)';
     ctx.lineWidth = 1.2;
     ctx.shadowColor = stained
-      ? 'rgba(255, 220, 170, 0.8)'
+      ? 'rgba(255, 190, 90, 0.85)'
       : 'rgba(140, 200, 255, 0.8)';
     ctx.shadowBlur = 18;
     ctx.strokeRect(x, y, w, h);
@@ -799,9 +799,6 @@
     if (stained) {
       // 색유리 채움 + 은은한 발광
       const [r, g, b] = s.color;
-      const lr = Math.min(255, r + 80);
-      const lg = Math.min(255, g + 80);
-      const lb = Math.min(255, b + 80);
 
       ctx.shadowColor = `rgba(${r}, ${g}, ${b}, 0.75)`;
       ctx.shadowBlur = 10;
@@ -810,11 +807,12 @@
       ctx.fill();
       ctx.shadowBlur = 0;
 
-      ctx.lineWidth = 0.95;
-      ctx.strokeStyle = `rgba(${lr}, ${lg}, ${lb}, 0.85)`;
+      // 파편을 감싸는 골드 프레임
+      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = 'rgba(255, 216, 138, 0.92)';
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+      ctx.strokeStyle = 'rgba(255, 245, 214, 0.68)';
     } else {
       // 빈 유리 파편
       const bright = 0.10 + 0.10 * s.seed;
@@ -851,8 +849,13 @@
       if (a <= 0.01) continue;
       const r = f.age * 260 + 12;
       const flash = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
-      flash.addColorStop(0, `rgba(235, 248, 255, ${0.5 * a})`);
-      flash.addColorStop(1, 'rgba(180, 220, 255, 0)');
+      if (stained) {
+        flash.addColorStop(0, `rgba(255, 236, 186, ${0.58 * a})`);
+        flash.addColorStop(1, 'rgba(255, 196, 96, 0)');
+      } else {
+        flash.addColorStop(0, `rgba(235, 248, 255, ${0.5 * a})`);
+        flash.addColorStop(1, 'rgba(180, 220, 255, 0)');
+      }
       ctx.fillStyle = flash;
       ctx.beginPath();
       ctx.arc(f.x, f.y, r, 0, TWO_PI);
@@ -860,15 +863,20 @@
     }
 
     // 균열선 (시작점에서 양쪽으로 뻗어 나가듯 자라남)
+    // 스테인드글라스일 때는 금빛, 빈 유리일 때는 은백색
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.shadowColor = 'rgba(170, 215, 255, 0.85)';
-    ctx.shadowBlur = 8;
+    ctx.shadowColor = stained
+      ? 'rgba(255, 190, 84, 0.95)'
+      : 'rgba(170, 215, 255, 0.85)';
+    ctx.shadowBlur = stained ? 11 : 8;
 
     for (const cl of crackLines) {
       const grow = Math.min(1, 0.15 + cl.age * 7);
-      ctx.strokeStyle = `rgba(232, 246, 255, ${0.88 * Math.min(1, cl.age * 10)})`;
-      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = stained
+        ? `rgba(255, 214, 126, ${0.96 * Math.min(1, cl.age * 10)})`
+        : `rgba(232, 246, 255, ${0.88 * Math.min(1, cl.age * 10)})`;
+      ctx.lineWidth = stained ? 1.35 : 1.15;
 
       ctx.beginPath();
       ctx.moveTo(cl.sx + (cl.ax - cl.sx) * grow, cl.sy + (cl.ay - cl.sy) * grow);
