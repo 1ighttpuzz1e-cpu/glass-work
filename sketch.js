@@ -89,6 +89,15 @@
     rotStiffness: 34,
     rotDamping: 9.5,
 
+    // 0키 반딧불이 수렴 설정: 중심 인력 + 나선형 소용돌이 + 감쇠
+    firefly: {
+      stiffness: 8.5,
+      maxPull: 1900,
+      damping: 0.915, // 60fps 기준 프레임 감쇠 계수
+      swirl: 200,
+      swirlRadius: 150
+    },
+
     apply(s, dt) {
       // 위치 인력
       const ax = (s.cx - s.x) * this.stiffness - s.vx * this.damping;
@@ -118,6 +127,27 @@
         s.vr = 0;
         s.alpha = 1;
       }
+    },
+
+    // 반딧불이를 수렴점(tx, ty)으로 끌어당긴다. 가까울수록 소용돌이가 붙는다
+    attractFirefly(f, tx, ty, dt) {
+      const cfg = this.firefly;
+      const dx = tx - f.x;
+      const dy = ty - f.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const pull = Math.min(cfg.maxPull, d * cfg.stiffness);
+      const swirl = cfg.swirl * Math.min(1, d / cfg.swirlRadius);
+
+      f.vx += ((dx / d) * pull + (-dy / d) * swirl) * dt;
+      f.vy += ((dy / d) * pull + (dx / d) * swirl) * dt;
+
+      const damp = Math.pow(cfg.damping, dt * 60);
+      f.vx *= damp;
+      f.vy *= damp;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+
+      return d;
     }
   };
 
@@ -643,21 +673,9 @@
       const f = fireflies[i];
       f.age += dt;
 
-      // 0키로 하나로 모으는 중: 흩뿌려진 상태에서만 진입하며, 수렴점으로 나선형으로 빨려든다
+      // 0키로 하나로 모으는 중: 흩뿌려진 상태에서만 진입하며, attractor의 나선형 인력으로 수렴점에 빨려든다
       if (gather) {
-        const dx = gather.x - f.x;
-        const dy = gather.y - f.y;
-        const d = Math.hypot(dx, dy) || 1;
-        const pull = Math.min(1900, d * 8.5);
-        const swirl = 200 * Math.min(1, d / 150);
-        f.vx += ((dx / d) * pull + (-dy / d) * swirl) * dt;
-        f.vy += ((dy / d) * pull + (dx / d) * swirl) * dt;
-        const gdamp = Math.pow(0.915, dt * 60);
-        f.vx *= gdamp;
-        f.vy *= gdamp;
-        f.x += f.vx * dt;
-        f.y += f.vy * dt;
-
+        const d = attractor.attractFirefly(f, gather.x, gather.y, dt);
         if (d < 9) {
           gather.absorbed++;
           gather.colors.push(f.color);
